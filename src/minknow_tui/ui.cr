@@ -164,7 +164,7 @@ module MinknowTui
       @sidebar.add_widget @runs_view
       @sidebar.set_stretch_factor(1, 1)
       @tabs = CW::TabWidget.new(width: "100%", height: "100%", parse_tags: false)
-      @overview = CW::ScrollableText.new(keys: true, vi_keys: true, parse_tags: false)
+      @overview = CW::ScrollableText.new(keys: true, vi_keys: true, parse_tags: true)
       @tabs.add_tab "Overview", @overview
 
       # Keep iTerm2 plots in the cell buffer so image layers cannot outlive a view.
@@ -445,7 +445,19 @@ module MinknowTui
 
     private def update_detail
       unless position = @store.position
-        @overview.content = "\n  Host overview\n\n  #{@store.host_description}\n  Manager: #{@store.endpoint}\n  Core: #{@store.version}\n  Distribution: #{@store.distribution}\n  Positions: #{@store.positions.size}\n  Connection: #{@store.connection}\n\n  Disk space (last known):\n  #{@store.disk}\n\n  Select a position with p or the Positions pane.\n  History is limited to runs available from the MinKNOW API."
+        @overview.content = String.build do |io|
+          io << "  {bold}Host overview{/bold}\n"
+          io << "  " << CT::Widget.escape_tags(@store.host_description) << "\n\n"
+          overview_field(io, "Manager", @store.endpoint)
+          overview_field(io, "Core", @store.version)
+          overview_field(io, "Distribution", @store.distribution)
+          overview_field(io, "Positions", @store.positions.size.to_s)
+          overview_field(io, "Connection", @store.connection)
+          io << "\n"
+          overview_field(io, "Disk (last known)", @store.disk)
+          io << "\n  Select a position with p or the Positions pane."
+          io << "\n  History is limited to runs available from the MinKNOW API."
+        end
         {@yield_text, @quality_text, @device_text, @activity_text}.each(&.content=("Press p to select a position."))
         clear_charts
         return
@@ -487,38 +499,73 @@ module MinknowTui
       "#{timing}    Remaining: #{value}#{metrics.remaining_estimated? ? " (estimate)" : ""}"
     end
 
+    # Escape values before enabling markup, including sample names and API errors.
+    # Keep wrapped values aligned with their first line.
+    private def overview_field(io : IO, label : String, value : String, color = Theme::TEXT)
+      label_width = 19
+      value_width = Math.max(1, @overview.content_width - label_width - 3)
+      prefix = "  {#{Theme::MUTED}-fg}#{CT::Widget.escape_tags((label + ":").ljust(label_width))}{/#{Theme::MUTED}-fg}"
+      value.split('\n').each do |line|
+        loop do
+          bytes = Tput::Unicode.leading_byte_len(line, value_width, @window.full_unicode?)
+          part = line.byte_slice(0, bytes)
+          io << prefix << "{#{color}-fg}" << CT::Widget.escape_tags(part) << "{/#{color}-fg}\n"
+          prefix = " " * (label_width + 2)
+          break if bytes >= line.bytesize || bytes == 0
+          line = line.byte_slice(bytes)
+        end
+      end
+    end
+
     private def update_overview(position : Position, metrics : Metrics)
       @overview.content = String.build do |io|
         if run = @store.run
-          io << "  " << run.state
-          io << " / " << run.phase unless run.phase == "Unknown"
-          io << "\n  Sample: " << present(run.sample) << "    Experiment: " << present(run.experiment)
-          io << "\n  Started: " << (run.started_at.try(&.to_local.to_s("%Y-%m-%d %H:%M:%S %Z")) || "—")
+          color = case short_run_state(run.state)
+                  when "Running"              then Theme::GREEN
+                  when "Error"                then Theme::ERROR
+                  when "Waiting", "User stop" then Theme::WARNING
+                  else                             Theme::TEXT
+                  end
+          io << "  {#{color}-fg}{bold}" << CT::Widget.escape_tags(run.state) << "{/bold}{/#{color}-fg}"
+          unless run.phase == "Unknown"
+            io << "  {#{Theme::MUTED}-fg}" << CT::Widget.escape_tags(run.phase) << "{/#{Theme::MUTED}-fg}"
+          end
+          io << "\n"
+          overview_field(io, "Sample", present(run.sample))
+          overview_field(io, "Experiment", present(run.experiment))
+          overview_field(io, "Started", run.started_at.try(&.to_local.to_s("%Y-%m-%d %H:%M:%S %Z")) || "—")
           if ended_at = run.ended_at
-            io << "\n  Ended: " << ended_at.to_local.to_s("%Y-%m-%d %H:%M:%S %Z")
+            overview_field(io, "Ended", ended_at.to_local.to_s("%Y-%m-%d %H:%M:%S %Z"))
           end
-          io << "\n  " << run_timing(run, position, metrics)
-          io << "\n  Acquired reads: " << MinknowTui.number(metrics.reads)
-          io << "\n  Estimated yield: " << MinknowTui.number(metrics.estimated_bases, "b")
+          run_timing(run, position, metrics).split("    ").each do |timing|
+            label, _, value = timing.partition(": ")
+            overview_field(io, label, value)
+          end
+          io << "\n"
+          overview_field(io, "Acquired reads", MinknowTui.number(metrics.reads))
+          overview_field(io, "Estimated yield", MinknowTui.number(metrics.estimated_bases, "b"))
           if metrics.basecalling_enabled == false
-            io << "\n  Basecalling disabled"
+            overview_field(io, "Basecalling", "Disabled", Theme::MUTED)
           else
-            io << "\n  Pass yield: " << MinknowTui.number(metrics.pass_bases, "b") << "    Fail: " << MinknowTui.number(metrics.fail_bases, "b")
-            io << "\n  N50 basecalled: " << MinknowTui.number(metrics.n50, "b")
+            overview_field(io, "Pass yield", MinknowTui.number(metrics.pass_bases, "b"))
+            overview_field(io, "Fail yield", MinknowTui.number(metrics.fail_bases, "b"))
+            overview_field(io, "N50 basecalled", MinknowTui.number(metrics.n50, "b"))
           end
-          io << "\n  N50 estimated: " << MinknowTui.number(metrics.estimated_n50, "b")
-          io << "\n  Pore occupancy: " << percentage(metrics.occupancy)
-          io << "\n  " << temperature_text(position, metrics)
-          io << "\n\n  Kit: " << present(run.kit)
-          io << "\n  Basecall model: " << present(metrics.basecall_model)
+          overview_field(io, "N50 estimated", MinknowTui.number(metrics.estimated_n50, "b"))
+          overview_field(io, "Pore occupancy", percentage(metrics.occupancy))
+          label, _, value = temperature_text(position, metrics).partition(": ")
+          overview_field(io, label, value)
+          io << "\n"
+          overview_field(io, "Kit", present(run.kit))
+          overview_field(io, "Basecall model", present(metrics.basecall_model))
           issue = capability(position, "summary", received: !metrics.updated_at.nil?)
-          io << "\n  " << issue unless issue.empty?
+          overview_field(io, "Summary", issue, Theme::WARNING) unless issue.empty?
         else
-          io << "  No run available."
+          io << "  No run available.\n\n"
         end
-        io << "\n  Current flow cell: " << present(position.flow_cell) << "  " << position.product
-        io << "\n  Position API: " << position_api(position) unless position.connected?
-        io << "\n  " << position.error unless position.error.empty?
+        overview_field(io, "Current flow cell", "#{present(position.flow_cell)}  #{position.product}")
+        overview_field(io, "Position API", position_api(position), Theme::WARNING) unless position.connected?
+        overview_field(io, "Error", position.error, Theme::ERROR) unless position.error.empty?
       end
     end
 

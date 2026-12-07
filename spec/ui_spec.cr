@@ -67,10 +67,10 @@ describe "minknow-tui headless UI" do
         interface.refresh
         window.repaint
         visible = window.dump.to_s
-        visible.should contain("Sample: sample-A")
+        visible.should match(/Sample:\s+sample-A/)
         visible.should contain("Started:")
         visible.should contain("Pass yield:")
-        content = interface.overview.content
+        content = interface.overview.strip_tags(interface.overview.content).gsub(/ +/, " ")
         [run.kit, "dna_r10.4.1_e8.2_400bps_sup", "Current flow cell: ABC12340", "Pore occupancy:"].each do |value|
           content.should contain(value)
         end
@@ -79,12 +79,32 @@ describe "minknow-tui headless UI" do
         interface.overview.focus
         window.press(Tput::Key::End)
         window.repaint
-        window.dump.to_s.should contain("Current flow cell: ABC12340")
+        window.dump.to_s.should match(/Current flow cell:\s+ABC12340/)
         window.press('i')
         details = interface.dialog.as(MinknowTui::TextDialog).body.content
         [run.id, run.protocol, run.output, acquisition, "EXP-NBD114", "/data/reference.fa", "/data/targets.bed"].each do |value|
           details.should contain(value)
         end
+      end
+    end
+  end
+
+  it "renders literal markup in overview values and indents wrapped sample names" do
+    with_ui(120, 36) do |store, _, interface, window|
+      run = store.run.not_nil!
+      run.sample = "{red-bg}sample{/red-bg}"
+      interface.refresh
+      window.repaint
+      window.dump.to_s.should contain(run.sample)
+      run.sample = "長いサンプル名" * 12
+      interface.refresh
+      window.repaint
+      lines = interface.overview.strip_tags(interface.overview.content).lines
+      sample_row = lines.index { |line| line.starts_with?("  Sample:") }.not_nil!
+      lines[sample_row + 1].should start_with(" " * 21)
+      lines[sample_row + 1].should contain("長")
+      lines.each do |line|
+        Tput::Unicode.str_width(line, true).should be <= interface.overview.content_width
       end
     end
   end
@@ -297,7 +317,7 @@ describe "minknow-tui headless UI" do
       position.capabilities["flow_cell"] = "Authentication required"
       position.capabilities["activity"] = "Authentication required"
       interface.refresh
-      interface.overview.content.should contain("Position API: Authentication required")
+      interface.overview.strip_tags(interface.overview.content).should match(/Position API:\s+Authentication required/)
     end
   end
 
@@ -402,10 +422,10 @@ describe "minknow-tui headless UI" do
         window.repaint
         window.dump.to_s.should contain("HISTORY X1  ·  11/18 21:08")
         interface.overview.content.should contain("622")
-        interface.overview.content.should contain("Run elapsed: 00:10:00")
+        interface.overview.strip_tags(interface.overview.content).should match(/Run elapsed:\s+00:10:00/)
         old.ended_at = nil
         interface.refresh
-        interface.overview.content.should contain("Run elapsed: —")
+        interface.overview.strip_tags(interface.overview.content).should match(/Run elapsed:\s+—/)
         interface.overview.content.should_not contain(old.id)
         window.press('i')
         details = interface.dialog.as(MinknowTui::TextDialog).body
@@ -707,7 +727,7 @@ describe "minknow-tui headless UI" do
       store.positions.clear
       interface.refresh
       window.repaint
-      interface.overview.content.should contain("Positions: 0")
+      interface.overview.strip_tags(interface.overview.content).should match(/Positions:\s+0/)
     end
   end
 end
