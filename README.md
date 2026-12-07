@@ -10,15 +10,18 @@ verified.
 ## Screenshots
 
 Demo mode at 120×36. The [gallery](https://github.com/kojix2/minknow-tui/blob/screenshots/README.md)
-includes smaller layouts and additional views.
+includes smaller layouts and additional views. To capture the demo at specific
+terminal sizes, pass the output directory followed by column×row pairs:
 
-| Overview | Yield |
+```sh
+crystal run tools/capture.cr -- /tmp/minknow-shots 80x24 100x30 160x24 200x60
+```
+
+| Sequencing Overview | Experiments |
 | --- | --- |
-| ![Overview](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-overview.png) | ![Yield](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-yield.png) |
-| Quality | Device |
-| ![Quality](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-quality.png) | ![Device](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-device.png) |
-| Pores | Activity |
-| ![Pores](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-pores.png) | ![Activity](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-activity.png) |
+| ![Sequencing Overview](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-sequencing-overview.png) | ![Experiments](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-experiments.png) |
+| Run stats | Channel states |
+| ![Run stats](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-overview.png) | ![Channel states](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-pores.png) |
 
 ## Install and run
 
@@ -47,8 +50,10 @@ bin/minknow-tui --host localhost --port 9501
 ```
 
 Run `bin/minknow-tui --help` for command-line options. The minimum terminal
-size is 80×24; below 100×30, use the selection dialogs instead of the sidebar.
-Pane dividers can be resized.
+size is 80×24. Quick view shares the available space between the sidebar,
+graphs and event log. The sidebar shows additional columns as space permits.
+When the sidebar and graph cannot fit side by side, use the selection dialogs.
+Drag the pane dividers to change their proportions.
 
 ## Keys
 
@@ -56,20 +61,39 @@ Pane dividers can be resized.
 | --- | --- |
 | Tab / Shift-Tab | Change focus |
 | j / k, arrows | Select or scroll |
-| 1–6 | Open Overview, Yield, Quality, Device, Pores or Activity |
+| o / e | Open Sequencing Overview / Experiments |
+| Enter / Esc | Open the highlighted position, experiment or run / go back |
+| [ / ] | Previous / next available Quick view page |
+| g | Choose a Quick view page by name |
+| 1–9 | Jump to a Quick view page by its fixed number |
 | p / r / a | Select position, protocol run or acquisition |
-| i | Inspect IDs, settings and API status |
+| i | Inspect the highlighted list row, or settings and API status in Quick view |
 | / | Filter positions and runs |
 | Esc | Clear filter or close dialog |
 | End | Resume following events after scrolling up |
 | ? | Show help |
 | q / Ctrl-Q / Ctrl-C | Quit |
 
-In Quality and Device, `v` switches graphs. In Pores, `v` switches between
-physical channel and well maps when a layout is available; `t` opens the
-selected channel's live current trace, and Esc returns to the map. In Activity,
-`d` switches detailed/grouped states and `u` switches percent/absolute time.
-Use `h` to show the full read-length range or trim 1% at each end of the chart.
+Start in Sequencing Overview and open a position with Enter. In Experiments,
+select an experiment group, then a run from any of its positions. Both routes
+open the same Quick view. Esc returns to the list you came from.
+Use `/` to filter a list. Enter applies the filter and leaves the results
+selected for browsing. Enter again opens the highlighted result. Returning
+from Quick view restores the filter and the selected row.
+
+On Sequencing Overview, highlight a position and press `i` to read its error
+and the latest retained messages from that position. The messages update
+while the details are open.
+
+The Quick view pages, in shortcut order, are Run stats, Channel states, Pore
+activity, Cumulative output, Read length histogram, Q score histogram, Q score
+over time, Temperature history and Bias voltage history. The page chooser and
+previous/next navigation include the pages available for the selection.
+
+In Channel states, `v` switches between physical channel and well maps and `t`
+opens the selected channel's current trace. In Pore activity, `d` switches
+detailed/grouped states and `u` switches percent/absolute time. In Read length
+histogram, `h` switches between the full range and trimming 1% at each end.
 
 ## Reading the display
 
@@ -84,7 +108,7 @@ Press `r` to browse runs. Enter selects a run; Esc closes the browser without
 changing the selection. `Tab` switches between the list and its details. Live
 selection follows acquisition changes, while a manually selected historical
 acquisition stays selected. Press `r`, then Enter on the current run to follow
-it again. Pores always shows the current device, even while viewing history.
+it again. Channel states is available for the current acquisition of the current run.
 
 Pores uses acquisition metadata for state names and colors, falling back to
 MinKNOW 25.09 sequencing defaults. Its legend lists configured states in display
@@ -105,6 +129,9 @@ remains visible during connection loss; press `i` to inspect API errors.
 History is limited to what MinKNOW retains and may disappear on restart or
 reset. Events and charts are held in memory only, up to 2,000 events and 1,440
 points per series.
+For past runs, Events shows retained position messages whose timestamps fall
+between the protocol start and end. The pane reports when those times or
+messages are unavailable. Live events include messages from the host.
 
 ## Connection
 

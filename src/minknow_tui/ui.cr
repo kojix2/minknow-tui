@@ -1,5 +1,6 @@
 require "crysterm"
 require "./model"
+require "./run_browser"
 require "./theme"
 require "./tab_fields"
 require "./pore_map"
@@ -11,6 +12,12 @@ module MinknowTui
 
   class Picker < CT::Widget::Dialog
     class ChoiceList < CW::List
+      # Let the dialog accelerator handle Escape after the window shortcuts.
+      def handle_key_press(event)
+        return if event.key == Tput::Key::Escape
+        super
+      end
+
       # Crysterm's default cancellation also activates the highlighted item.
       def cancel_current : Nil
         parent.as(Picker).reject
@@ -19,16 +26,24 @@ module MinknowTui
 
     getter! list : CW::List
     getter preview : CW::ScrollableText? = nil
+    @preview_rows = 0
 
     def initialize(window : CT::Window, title : String, items : Array(String), initial = 0, previews : Array(String)? = nil, &selected : Int32 ->)
       super(parent: window, width: "90%", height: "75%", keys: true, parse_tags: false, layout: CT::Layout::Dock.new)
       self.label = title
+      lines = previews.try(&.flat_map(&.lines)) || [] of String
+      longest = (items + lines + [title]).max_of { |line| Tput::Unicode.str_width(line, window.full_unicode?) }
+      self.max_width = longest + 6
       if previews
-        preview = CW::ScrollableText.new(parent: self, height: Math.min(12, window.aheight // 3), layout_hint: :bottom,
+        @preview_rows = Math.max(1, previews.max_of?(&.lines.size) || 0)
+        self.max_height = items.size + @preview_rows + 3
+        preview = CW::ScrollableText.new(parent: self, layout_hint: :bottom,
           keys: true, vi_keys: true, parse_tags: false, content: previews[initial]? || "")
         @preview = preview
         CW::Box.new(parent: self, height: 1, layout_hint: :bottom, parse_tags: false,
           content: "─ Run details · Tab to scroll ─", style: CT::Style.new(fg: Theme::MUTED))
+      else
+        self.max_height = Math.max(1, items.size) + 2
       end
       @list = ChoiceList.new(parent: self, width: "100%", height: "100%", layout_hint: :center, items: items, keys: true, vi_keys: true, parse_tags: false)
       list.current_index = initial unless items.empty?
@@ -50,8 +65,17 @@ module MinknowTui
       end
     end
 
+    def fit_preview
+      return unless preview = @preview
+      rows = Math.max(2, aheight - ivertical - 1) # divider between the list and details
+      reserved = Math.min(Math.max(1, list.items.size), rows // 2)
+      height = Math.min(@preview_rows, rows - reserved)
+      preview.height = height unless preview.height == height
+    end
+
     def open : Nil
       super
+      fit_preview
       list.focus
     end
 
@@ -102,6 +126,7 @@ module MinknowTui
   class DetailsDialog < TextDialog
     @rows = [] of Tuple(String, String?, String)
     @rendered_width : Int32?
+    property live_fields : Proc(DetailsDialog, Nil)?
 
     def initialize(window : CT::Window, title : String)
       super(window, title, "", parse_tags: true)
@@ -117,8 +142,13 @@ module MinknowTui
 
     def refresh
       width = body.content_width
-      return if width == @rendered_width
-      body.content = String.build do |io|
+      if populate = @live_fields
+        @rows.clear
+        populate.call(self)
+      elsif width == @rendered_width
+        return
+      end
+      text = String.build do |io|
         @rows.each_with_index do |(label, value, color), index|
           if value
             FieldLayout.write(io, label, value, color, width, body.full_unicode?, label_width: 22)
@@ -128,6 +158,7 @@ module MinknowTui
           end
         end
       end.rstrip
+      body.content = text unless body.content == text
       @rendered_width = width
     end
 
@@ -141,18 +172,20 @@ module MinknowTui
     def initialize(window : CT::Window)
       super(window, "Help", "minknow-tui — read-only MinKNOW monitor\n\n" +
                             "Tab / Shift-Tab  Move focus\nj / k, arrows     Move selection / scroll\n" +
-                            "1–6               Overview / Yield / Quality / Device / Pores / Activity\n" +
-                            "v (Quality/Device) Change graph\n" +
-                            "h (Quality)       Trim 1% each end / full read-length range\n" +
-                            "d / u (Activity) Detailed/grouped states; percent/absolute\n" +
-                            "Arrows / hjkl     Select channel in Pores (Home/End, PgUp/PgDn)\n" +
-                            "v (Pores)         Switch between physical channels and wells\n" +
-                            "t (Pores)         View current from the selected live channel\n" +
+                            "o / e             Sequencing Overview / Experiments\n" +
+                            "Enter / Esc       Open selection / back\n" +
+                            "[ / ] / g         Previous page / next page / choose page by name\n" +
+                            "1–9               Jump to a Quick view page\n" +
+                            "h (Read length)   Trim 1% each end / full read-length range\n" +
+                            "d / u             Pore activity detail / units\n" +
+                            "Arrows / hjkl     Select channel in Channel states (Home/End, PgUp/PgDn)\n" +
+                            "v (Channel states) Switch between physical channels and wells\n" +
+                            "t (Channel states) View current from the selected live channel\n" +
                             "p                 Select position (also in compact mode)\n" +
                             "r                 Follow the current run or select history\n" +
                             "a                 Select acquisition within the protocol\n" +
                             "i                 Inspect IDs, run settings and API status\n" +
-                            "/                 Filter positions and runs\n" +
+                            "/                 Filter the current list\n" +
                             "Esc               Clear filter / close dialog\n" +
                             "?                 This help\nq / Ctrl-Q        Quit\n\n" +
                             "History is limited to runs available from the MinKNOW API.\n" +
@@ -166,11 +199,44 @@ module MinknowTui
     end
   end
 
+  enum QuickPage
+    RunStats
+    ChannelStates
+    PoreActivity
+    CumulativeOutput
+    ReadLength
+    QHistogram
+    QOverTime
+    Temperature
+    BiasVoltage
+
+    def title
+      {"Run stats", "Channel states", "Pore activity", "Cumulative output", "Read length histogram",
+       "Q score histogram", "Q score over time", "Temperature history", "Bias voltage history"}[value]
+    end
+
+    # Renderers and API subscriptions shared by related graphs.
+    def panel
+      case self
+      in .run_stats?                                 then 0
+      in .cumulative_output?                         then 1
+      in .read_length?, .q_histogram?, .q_over_time? then 2
+      in .temperature?, .bias_voltage?               then 3
+      in .channel_states?                            then 4
+      in .pore_activity?                             then 5
+      end
+    end
+  end
+
   class UI
     getter window : CT::Window
     getter positions_view : CW::ListTable
     getter runs_view : CW::ListTable
-    getter tabs : CW::TabWidget
+    getter panels : CW::StackedWidget
+    @screens : CW::StackedWidget
+    getter browser : RunBrowser
+    @page_heading : CW::Box
+    getter page = QuickPage::RunStats
     getter events_view : CW::Log
     getter? compact = false
     getter dialog : CT::Widget::Dialog? = nil
@@ -192,18 +258,20 @@ module MinknowTui
     @histogram : CW::GraphBar
     @qscore_histogram : CW::GraphBar
     @activity_text : CW::ScrollableText
+    @activity_axis : CW::Box
     getter activity_chart : CW::GraphStackedBar
-    getter quality_mode = 0
-    getter device_mode = 0
+
     @activity_detailed = false
     @activity_percent = true
     @position_keys = [] of String?
     @run_keys = [] of String
     @event_keys = [] of String
+    @empty_log_message = ""
+    @browser_filter = ""
     @refreshing = false
     @last_chart_signature = ""
     @last_activity_signature : UInt64? = nil
-    @last_view : Tuple(UInt64, Int32)?
+    @last_view : Tuple(UInt64, Int32, QuickPage)?
     @position_row_count : Int32? = nil
 
     def initialize(@store : Store, window : CT::Window? = nil)
@@ -215,30 +283,48 @@ module MinknowTui
         style: CT::Style.new(fg: Theme::GREEN, bg: Theme::SURFACE, bold: true))
       @footer = CW::Box.new(parent: frame, height: 1, layout_hint: :bottom, parse_tags: false,
         style: CT::Style.new(fg: Theme::MUTED, bg: Theme::SURFACE))
-      @outer = CW::Splitter.new(parent: frame, orientation: :vertical, layout_hint: :center)
+      @screens = CW::StackedWidget.new(parent: frame, layout_hint: :center)
+      @browser = RunBrowser.new(@store) do |name, id|
+        @store.select_position(name)
+        id ? @store.select_run(id) : @store.follow_current_run
+        @browser_filter = @store.filter
+        @store.filter = ""
+        @screens.current_index = 1
+        show_page(QuickPage::RunStats)
+        refresh
+      end
+      browser_page = CW::Box.new
+      browser_page.append(@browser)
+      @screens.add_widget(browser_page)
+      @outer = CW::Splitter.new(orientation: :vertical)
+      @screens.add_widget(@outer)
       @body = CW::Splitter.new(orientation: :horizontal)
       @sidebar = CW::Splitter.new(orientation: :vertical)
-      @positions_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false)
+      @positions_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
       @positions_view.label = "Positions"
+      @positions_view.search = false
       @runs_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
       @runs_view.label = "Runs — API history"
+      @runs_view.search = false
       @sidebar.add_widget @positions_view
       @sidebar.add_widget @runs_view
       @sidebar.set_stretch_factor(1, 1)
-      @tabs = CW::TabWidget.new(width: "100%", height: "100%", tab_height: 2, parse_tags: false)
+      quick = CW::Box.new(layout: CT::Layout::Dock.new)
+      @page_heading = CW::Box.new(parent: quick, height: 1, layout_hint: :top, keys: true, parse_tags: false)
+      @panels = CW::StackedWidget.new(parent: quick, layout_hint: :center)
       @overview = CW::ScrollableText.new(keys: true, vi_keys: true, parse_tags: true)
-      @tabs.add_tab "Overview", @overview
+      @panels.add_widget @overview
 
       # Keep iTerm2 plots in the cell buffer so image layers cannot outlive a view.
       graph_type = CW::Media::Type::Glyph if @window.tput.emulator.iterm2? && CT::Config.media_backend.auto?
       yield_page = CW::Box.new(layout: CT::Layout::Dock.new)
       @yield_text = CW::ScrollableText.new(parent: yield_page, height: 4, layout_hint: :top, keys: true, parse_tags: true)
-      @yield_chart = CW::GraphLineChart.new(parent: yield_page, title: "Yield (bases)", type: graph_type, layout_hint: :center)
+      @yield_chart = CW::GraphLineChart.new(parent: yield_page, show_legend: false, type: graph_type, layout_hint: :center)
       @yield_chart.axis_x.title = "Acquisition seconds"
       @yield_chart.axis_y.title = "bp"
       @yield_chart.axis_x.label_format = "%.0f"
       @yield_chart.axis_y.label_format = "%.2g"
-      @tabs.add_tab "Yield", yield_page
+      @panels.add_widget yield_page
 
       quality_page = CW::Box.new(layout: CT::Layout::Dock.new)
       @quality_text = CW::ScrollableText.new(parent: quality_page, height: 4, layout_hint: :top, keys: true, parse_tags: true)
@@ -248,7 +334,7 @@ module MinknowTui
       @qscore_chart.axis_x.title = "Acquisition seconds"
       @qscore_chart.axis_y.title = "Q"
       @qscore_chart.axis_x.label_format = "%.0f"
-      @tabs.add_tab "Quality", quality_page
+      @panels.add_widget quality_page
 
       device_page = CW::Box.new(layout: CT::Layout::Dock.new)
       @device_text = CW::ScrollableText.new(parent: device_page, height: 4, layout_hint: :top, keys: true, vi_keys: true, parse_tags: true)
@@ -260,24 +346,23 @@ module MinknowTui
       @bias_chart.axis_x.title = "Acquisition seconds"
       @bias_chart.axis_y.title = "mV"
       @bias_chart.axis_x.label_format = "%.0f"
-      @tabs.add_tab "Device", device_page
+      @panels.add_widget device_page
       @pores = PoreMap.new
-      @tabs.add_tab "Pores", @pores
+      @panels.add_widget @pores
       activity_page = CW::Box.new(layout: CT::Layout::Dock.new)
       @activity_text = CW::ScrollableText.new(parent: activity_page, height: 4, layout_hint: :top, keys: true, parse_tags: true)
+      @activity_axis = CW::Box.new(parent: activity_page, height: 1, layout_hint: :bottom, parse_tags: false,
+        style: CT::Style.new(fg: Theme::MUTED))
       @activity_chart = CW::GraphStackedBar.new(parent: activity_page, layout_hint: :center, bar_width: 1, bar_spacing: 0)
-      @tabs.add_tab "Activity", activity_page
+      @panels.add_widget activity_page
       update_graph_visibility
       @body.add_widget @sidebar
-      @body.add_widget @tabs
-      @body.sizes = [44, 89]
-      @body.set_stretch_factor(1, 1)
+      @body.add_widget quick
+      @body.sizes = [1, 2]
       @events_view = CW::Log.new(max_lines: 2000, keys: true, vi_keys: true, parse_tags: false)
-      @events_view.label = "Events — Host + selected position"
       @outer.add_widget @body
       @outer.add_widget @events_view
-      @outer.sizes = [26, 7]
-      @outer.set_stretch_factor(0, 1)
+      @outer.sizes = [4, 1]
 
       @positions_view.on(CT::Event::ItemSelected) do |event|
         unless @refreshing
@@ -293,47 +378,61 @@ module MinknowTui
           refresh
         end
       end
-      @tabs.on(CT::Event::CurrentChanged) do |event|
-        @store.tab = event.index
-        refresh unless @refreshing || @window.destroyed?
-      end
       @window.on(CT::Event::Resize) { adapt; refresh }
       @window.on(CT::Event::KeyPress) { |event| key(event) }
       adapt
       refresh
-      @positions_view.focus unless compact?
+      @browser.focus
     end
 
+    # Width of two aligned metric fields, their gap and the series swatch.
+    METRIC_LABEL_WIDTH = 15
+    METRIC_VALUE_WIDTH = 10
+    METRIC_PAIR_WIDTH  = 2 * (METRIC_LABEL_WIDTH + 1 + METRIC_VALUE_WIDTH) + 4 + 2
+
     def adapt
-      was_compact = @compact
-      @compact = @window.awidth < 100 || @window.aheight < 30
-      @yield_chart.show_legend = @window.aheight > 24
-      @yield_chart.title = @yield_chart.show_legend? ? "Yield (bases)" : ""
+      # Use the same proportions as the splitter, including a user's divider
+      # adjustment. Only fold the sidebar when the two panes no longer fit.
+      weights = @body.save_state
+      span = Math.max(0, @window.awidth - 1)
+      side = (span.to_i64 * weights.first // weights.sum).to_i
+      minimum_side = "Position State".size + 3 # frame and trailing table cell
+      was_compact = compact?
+      @compact = side < minimum_side || span - side < METRIC_PAIR_WIDTH
       compact? ? @sidebar.hide : @sidebar.show
-      @events_view.height = compact? ? 5 : 7
-      @outer.sizes = [Math.max(@window.aheight - (compact? ? 8 : 10), 1), compact? ? 5 : 7]
-      show_tab(@store.tab) if compact? && !was_compact
+      if quick? && compact? && !was_compact && !@dialog
+        focus_page
+      end
+      @dialog.as?(Picker).try(&.fit_preview)
     end
 
     def refresh
       return if @window.destroyed?
       @refreshing = true
-      if @quality_mode != 0 && !qscore_enabled?
-        @quality_mode = 0
-      end
-      update_graph_visibility
-      @header.content = header
-      @footer.content = footer
-      update_lists
-      update_detail
-      @pores.refresh(@store.position) if @store.tab == 4
-      if dialog = @dialog.as?(SignalDialog)
-        @store.reconcile_trace
-        dialog.refresh
+      if quick?
+        pages = available_pages
+        unless pages.includes?(@page)
+          fallback = (@page.q_histogram? || @page.q_over_time?) && pages.includes?(QuickPage::ReadLength)
+          show_page(fallback ? QuickPage::ReadLength : QuickPage::RunStats)
+        end
+        @page_heading.content = page_heading
+        @header.content = header
+        update_graph_visibility
+        update_lists
+        update_detail
+        @pores.refresh(@store.position) if @page.channel_states?
+        if dialog = @dialog.as?(SignalDialog)
+          @store.reconcile_trace
+          dialog.refresh
+        end
+        update_events
+      else
+        @browser.refresh_rows
+        @header.content = " MinKNOW   o Sequencing Overview   e Experiments   ·   #{@store.connection}"
       end
       @dialog.as?(DetailsDialog).try(&.refresh)
-      update_events
-      view = {@store.generation, @store.tab}
+      @footer.content = footer
+      view = {@store.generation, @screens.current_index, @page}
       if @last_view && @last_view != view
         # Terminal-owned graph images are outside Crysterm's cell diff.
         @window.clear_device
@@ -343,6 +442,14 @@ module MinknowTui
       @window.update
     ensure
       @refreshing = false
+    end
+
+    private def page_heading
+      width = @page_heading.content_width
+      full = " Quick view  ·  #{@page.title}   [ prev   ] next   g pages"
+      return full if display_width(full) <= width
+      hints = "   [ ] page   g pages"
+      fit_cell(" #{@page.title}", Math.max(1, width - display_width(hints))) + hints
     end
 
     private def header : String
@@ -377,24 +484,42 @@ module MinknowTui
 
     private def footer : String
       case @dialog
-      when SignalDialog    then return " Esc back to Pores"
+      when SignalDialog    then return " Esc back to Channel states"
       when Picker          then return " ↑↓ choose  Enter select  #{@dialog.as(Picker).preview ? "Tab details  " : ""}Esc cancel"
       when TextDialog      then return " ↑↓ scroll  Esc close"
       when CW::InputDialog then return " Enter apply  Esc cancel"
+      end
+      unless quick?
+        filter = @store.filter.empty? ? "/ filter" : "Filter: #{fit_cell(@store.filter, 20)}"
+        return fit_hints(["↑↓ choose", "Enter open", filter, "Esc back/clear", "? help", "q quit", "i details"])
       end
       unless @store.filter.empty?
         hints = (graph_hints + ["i details", "? help", "q quit"]).join("  ")
         filter = fit_cell(@store.filter, Math.max(1, @window.awidth - display_width(hints) - 21))
         return " Filter: #{filter}  Esc clear  #{hints}"
       end
-      keys = ["p positions"]
-      keys << "r runs" if @store.position
-      keys << "a acq" if @store.run && @store.tab != 4
-      keys << "i details"
-      keys.concat(graph_hints)
-      keys << "/ filter" unless compact?
-      keys << "? help" << "q quit"
-      " #{keys.join("  ")}"
+      quick_footer
+    end
+
+    private def quick_footer
+      hints = ["Esc back"] + graph_hints + ["? help", "q quit", "p positions"]
+      hints << "r runs" if @store.position
+      hints << "a acq" if @store.run && !@page.channel_states?
+      hints << "i details"
+      fit_hints(hints)
+    end
+
+    private def fit_hints(hints)
+      String.build do |io|
+        remaining = @window.awidth
+        hints.each do |hint|
+          gap = remaining == @window.awidth ? " " : "  "
+          width = display_width(hint) + gap.size
+          next if width > remaining
+          io << gap << hint
+          remaining -= width
+        end
+      end
     end
 
     private def graph_hints : Array(String)
@@ -405,10 +530,8 @@ module MinknowTui
       case @store.tab
       when 2
         keys = [] of String
-        keys << "h range" if @quality_mode == 0
-        keys << "v graph" if qscore_enabled?
+        keys << "h range" if @page.read_length?
         keys
-      when 3 then ["v graph"]
       when 5 then ["d detail", "u unit"]
       else        [] of String
       end
@@ -430,12 +553,18 @@ module MinknowTui
     private def update_lists
       values = matching_positions
       @position_keys = [nil.as(String?)] + values.map { |position| position.name.as(String?) }
-      width = Math.max(8, @positions_view.awidth - 3)
-      state_width = Math.min(25, values.max_of? { |position| display_width(position.status) } || 8)
-      device_width = Math.min(13, Math.max(1, width - state_width - 10))
-      position_width = Math.max(1, width - state_width - device_width - 4)
-      rows = [["Position", "Device", "State"], ["Host", "—", "Overview"]] + values.map do |position|
-        [fit_cell(position.name, position_width), fit_cell(device_label(position), device_width), fit_cell(position.status, state_width)]
+      width = @positions_view.content_width
+      longest_state = Math.max("Overview".size, values.max_of? { |position| display_width(position.status) } || 0)
+      state_width = longest_state.clamp(1, Math.max(1, width - "Position".size - 2))
+      device_width = Math.max("Device".size, values.max_of? { |position| display_width(device_label(position)) } || 0)
+      with_device = "Position".size + state_width + device_width + 3 <= width
+      position_width = Math.max(1, width - state_width - (with_device ? device_width + 3 : 2))
+      rows = with_device ? [["Position", "Device", "State"], ["Host", "—", "Overview"]] : [["Position", "State"], ["Host", "Overview"]]
+      values.each do |position|
+        row = [fit_cell(position.name, position_width)]
+        row << device_label(position) if with_device
+        row << fit_cell(position.status, state_width)
+        rows << row
       end
       @positions_view.rows = rows unless @positions_view.rows == rows
       if @position_row_count != rows.size
@@ -452,14 +581,22 @@ module MinknowTui
     private def update_runs_list
       runs = matching_runs
       @run_keys = runs.map(&.id)
-      # Reserve 13 cells for the selection marker and timestamp, 9 for state,
-      # and 3 for table separators and the trailing spare cell.
-      sample_width = Math.max(1, @runs_view.content_width - 13 - 9 - 3)
-      rows = [["  Started", "Sample", "State"]] + runs.map do |run|
-        marker = run.id == @store.run_id ? "› " : "  "
-        start = run.started_at ? run.start_label : "—"
-        sample = run.sample.empty? ? "(no sample)" : run.sample
-        [marker + start, fit_cell(sample, sample_width), short_run_state(run.state)]
+      states = runs.map { |run| short_run_state(run.state) }
+      state_width = Math.max("State".size, states.max_of? { |state| display_width(state) } || 0)
+      started_width = "› 12/31 23:59".size
+      width = @runs_view.content_width
+      samples = runs.map { |run| run.sample.empty? ? "(no sample)" : run.sample }
+      widest_sample = samples.reduce("Sample".size) { |width_so_far, sample| Math.max(width_so_far, display_width(sample)) }
+      with_started = started_width + widest_sample + state_width + 3 <= width
+      sample_width = Math.max(1, width - state_width - (with_started ? started_width + 3 : 2))
+      rows = with_started ? [["  Started", "Sample", "State"]] : [["Sample", "State"]]
+      runs.each_with_index do |run, index|
+        row = [fit_cell(samples[index], sample_width), states[index]]
+        if with_started
+          marker = run.id == @store.run_id ? "› " : "  "
+          row.unshift(marker + (run.started_at ? run.start_label : "—"))
+        end
+        rows << row
       end
       @runs_view.rows = rows unless @runs_view.rows == rows
       @runs_view.current_index = (@run_keys.index(@store.run_id) || 0) + 1 unless runs.empty?
@@ -535,10 +672,10 @@ module MinknowTui
         clear_charts
         return
       end
+      update_charts(metrics)
       update_yield(position, metrics)
       update_quality(position, metrics)
       update_activity(position, metrics)
-      update_charts(metrics)
     end
 
     private def temperature_field(position : Position, metrics : Metrics) : Tuple(String, String)
@@ -624,7 +761,13 @@ module MinknowTui
     end
 
     private def inspect_details
+      return inspect_browser_row unless quick?
       p = @store.position
+      return inspect_position(p.name) if p && @window.focused == @positions_view
+      inspect_quick_view(p)
+    end
+
+    private def inspect_quick_view(p : Position?)
       pores = @store.tab == 4
       dialog = DetailsDialog.new(@window, pores ? "Current device details" : "Details")
       if p
@@ -640,6 +783,59 @@ module MinknowTui
       end
       connection_details(dialog, p)
       track dialog
+    end
+
+    private def inspect_browser_row
+      return unless key = @browser.selected_key
+      name, id = key
+      case @browser.view
+      in .experiments?
+        runs = @store.positions.values.flat_map(&.runs.values).select { |run| run.experiment == name }
+        dialog = DetailsDialog.new(@window, "Experiment details")
+        dialog.field("Experiment", name.empty? ? "(unnamed experiment)" : name)
+        dialog.field("Runs", runs.size.to_s)
+      in .runs?
+        return unless run = @store.positions[name]?.try(&.runs[id]?)
+        dialog = DetailsDialog.new(@window, "Run details — #{name}")
+        dialog.field("Position", name)
+        dialog.field("State", run.state)
+        run_fields(run) { |label, value| dialog.field(label, value) }
+        dialog.field("Ended", run.ended_at.try(&.to_local.to_s) || "—")
+      in .positions?
+        return inspect_position(name)
+      end
+      track dialog
+    end
+
+    private def inspect_position(name)
+      @store.inspected_position_id = name
+      dialog = DetailsDialog.new(@window, "Position details — #{name}")
+      dialog.live_fields = ->(details : DetailsDialog) { position_diagnostics(details, name) }
+      dialog.on(CT::Event::Finished) { @store.inspected_position_id = nil }
+      track dialog
+    end
+
+    private def position_diagnostics(dialog : DetailsDialog, name : String) : Nil
+      unless position = @store.positions[name]?
+        dialog.field("Position", "#{name} is no longer connected")
+        return
+      end
+      dialog.field("State", position.status)
+      dialog.field("Error", position.error, Theme::ERROR) unless position.error.empty?
+      dialog.section("Recent position events · newest first")
+      events = @store.position_events(name).last(10)
+      if events.empty?
+        dialog.field("Messages", "No retained events for #{name}")
+      else
+        events.reverse_each do |event|
+          dialog.field(event.time.to_local.to_s("%Y-%m-%d %H:%M:%S"), "[#{event.level}] #{event.message}")
+        end
+      end
+      dialog.field("Log API", position.capabilities["user_messages"]? || (position.port ? "Waiting for messages" : "No position endpoint"))
+      dialog.section("Device")
+      dialog.field("Device", "#{position.device} #{position.device_type}".strip)
+      dialog.field("Flow cell", present(position.flow_cell))
+      connection_details(dialog, position)
     end
 
     private def connection_details(dialog : DetailsDialog, position : Position?)
@@ -705,12 +901,11 @@ module MinknowTui
 
     private def update_yield(position : Position, metrics : Metrics)
       # Each field has a 15-cell label, a space and a 10-cell value.
-      inline_legend = !@yield_chart.show_legend?
-      paired = @yield_text.content_width >= (inline_legend ? 58 : 56)
+      paired = @yield_text.content_width >= METRIC_PAIR_WIDTH
       separator = paired ? "    " : "\n"
       status = capability(position, "yield", received: !metrics.estimated.points.empty?)
       # Keep room for API status so its arrival doesn't move the chart.
-      rows = Math.min(paired ? 5 : 8, Math.max(4, (@tabs.aheight - @tabs.tab_height) // 2))
+      rows = Math.min(paired ? 5 : 8, Math.max(4, @panels.aheight // 2))
       @yield_text.height = rows unless @yield_text.height == rows
       @yield_text.content = String.build do |io|
         {
@@ -718,7 +913,7 @@ module MinknowTui
           {"Fail yield", metrics.fail_bases, "Fail basecalls", metrics.fail_calls, Theme::ERROR},
           {"Estimated yield", metrics.estimated_bases, "Acquired reads", metrics.reads, Theme::TURQUOISE},
         }.each do |yield_label, bases, reads_label, reads, color|
-          io << "{#{color}-fg}■{/} " if inline_legend
+          io << "{#{color}-fg}■{/} "
           io << metric_field(yield_label, MinknowTui.number(bases, "b")) << separator
           io << metric_field(reads_label, MinknowTui.number(reads)) << '\n'
         end
@@ -729,39 +924,38 @@ module MinknowTui
     end
 
     private def metric_field(label : String, value : String)
-      "{#{Theme::MUTED}-fg}#{label.ljust(15)}{/} #{value.rjust(10)}"
+      "{#{Theme::MUTED}-fg}#{label.ljust(METRIC_LABEL_WIDTH)}{/} #{value.rjust(METRIC_VALUE_WIDTH)}"
     end
 
     private def update_quality(position : Position, metrics : Metrics)
       fields = TabFields.new(@quality_text, 15)
-      case @quality_mode
-      when 0
-        title = qscore_enabled? ? "Read length (1/3)" : "Read length"
-        heading = "{bold}#{title}{/bold}  ·  X: #{CT::Widget.escape_tags(metrics.histogram_unit)}  ·  Y: reads"
+      case @page
+      when QuickPage::ReadLength
+        heading = "X: #{CT::Widget.escape_tags(metrics.histogram_unit)}  ·  Peak bin: #{MinknowTui.number(@histogram.values.max?)} reads"
         heading += "  ·  Basecalling off" if metrics.basecalling_enabled == false
         reads = metrics.histogram.empty? ? "—" : MinknowTui.number(metrics.histogram.sum(&.count))
         rows = [heading,
                 fields.pair("Read count", reads, "Range", full_histogram? ? "Full range" : "Trim 1% each end"),
                 fields.pair("N50 basecalled", MinknowTui.number(metrics.n50, "b"), "N50 estimated", MinknowTui.number(metrics.estimated_n50, "b"))]
         fields.show(rows, capability(position, "read_lengths", received: !metrics.histogram.empty?))
-      when 1
-        rows = ["{bold}Q score histogram (2/3){/bold}", fields.pair("Modal Q", MinknowTui.number(metrics.qscore_modal), "Y axis", "Read counts")]
+      when QuickPage::QHistogram
+        rows = [fields.pair("Modal Q", MinknowTui.number(metrics.qscore_modal), "Peak bin", "#{MinknowTui.number(@qscore_histogram.values.max?)} reads")]
         fields.show(rows, capability(position, "qscore_histogram", received: !metrics.qscore_histogram.empty?))
-      else
+      when QuickPage::QOverTime
         median = MinknowTui.number(metrics.qscore_medians.points.last?.try(&.[1]))
-        rows = ["{bold}Q score over time (3/3){/bold}", fields.pair("Latest median Q", median, "Statistic", "60-min approx. median")]
+        rows = [fields.pair("Latest median Q", median, "Statistic", "60-min approx. median")]
         fields.show(rows, capability(position, "qscore_time", received: !metrics.qscore_medians.points.empty?))
       end
     end
 
     private def update_device(position : Position, metrics : Metrics)
-      key, series = @device_mode == 0 ? {"temperature_history", metrics.temperatures} : {"bias_voltage", metrics.bias_voltages}
+      key, series = @page.bias_voltage? ? {"bias_voltage", metrics.bias_voltages} : {"temperature_history", metrics.temperatures}
       fields = TabFields.new(@device_text, 18)
       rows = [fields.pair("Current device", present(position.device), "Model", present(position.device_type)),
               fields.pair("Current flow cell", present(position.flow_cell), "Product", present(position.product)),
               fields.pair("State", present(position.status), "Channels", position.channels.to_s)]
       sensor, temperature = temperature_field(position, metrics)
-      if @device_mode == 0
+      if !@page.bias_voltage?
         rows << fields.field(sensor, temperature)
       else
         voltage = series.points.last?.try { |point| "%.1f mV" % point[1] } || "—"
@@ -779,10 +973,15 @@ module MinknowTui
         fields.show(["{bold}Pore activity{/bold}  ·  No data yet"], capability(position, "duty_time"))
         @activity_chart.values = [] of Array(Float64)
         @last_activity_signature = nil
+        @activity_axis.content = ""
         return
       end
       columns = Math.max(1, @activity_chart.content_width)
-      visible = buckets.last(columns)
+      step = buckets.last.finish - buckets.last.start
+      finish = buckets.last.finish
+      start = Math.max(buckets.first.start, finish - columns.to_i64 * step).to_i
+      count = (finish - start) // step
+      visible = buckets.select { |bucket| bucket.start >= start }
       signature = {metrics.duty_buckets, metrics.state_styles, metrics.sample_rate, @activity_detailed, @activity_percent, columns}.hash
       if signature != @last_activity_signature
         @last_activity_signature = signature
@@ -790,13 +989,17 @@ module MinknowTui
         @activity_chart.segment_labels = names.map { |name| @activity_detailed ? metrics.state_styles[name]?.try(&.label) || name : name }
         @activity_chart.colors = names.map { |name| activity_color(name, metrics) }
         @activity_chart.maximum = @activity_percent ? 100.0 : nil
-        values = visible.map { |bucket| names.map { |name| bucket.states[name]? || 0.0 } }
+        values = visible.to_h { |bucket| {bucket.start, names.map { |name| bucket.states[name]? || 0.0 }} }
+        gap = Array.new(names.size, 0.0)
         # Give equal-duration buckets equal shares of the plot, rounded to cells.
-        @activity_chart.values = Array.new(columns) { |column| values[column * values.size // columns] }
+        @activity_chart.values = Array.new(columns) { |column| values.fetch(start + (column * count // columns) * step, gap) }
         @activity_chart.labels = nil
       end
       unit = @activity_percent ? "Channel time (%)" : metrics.sample_rate ? "Channel-seconds" : "State samples"
-      elapsed = "#{visible.first.start // 60}–#{visible.last.finish // 60} min"
+      left = "#{start // 60} min"
+      right = "#{finish // 60} min"
+      @activity_axis.content = left + " " * Math.max(1, columns - left.size - right.size) + right
+      elapsed = "#{start // 60}–#{finish // 60} min"
       interval = "#{(visible.first.finish - visible.first.start) // 60} min"
       rows = ["{bold}Pore activity{/bold}  ·  #{@activity_detailed ? "Detailed" : "Grouped"}",
               fields.pair("Elapsed", elapsed, "Bucket width", interval),
@@ -829,11 +1032,11 @@ module MinknowTui
       selected = !@store.acquisition_id.nil?
       @yield_chart.visible = selected
       @activity_chart.visible = selected
-      @histogram.visible = selected && @quality_mode == 0
-      @qscore_histogram.visible = selected && @quality_mode == 1
-      @qscore_chart.visible = selected && @quality_mode == 2
-      @temperature_chart.visible = selected && @device_mode == 0
-      @bias_chart.visible = selected && @device_mode == 1
+      @histogram.visible = selected && @page.read_length?
+      @qscore_histogram.visible = selected && @page.q_histogram?
+      @qscore_chart.visible = selected && @page.q_over_time?
+      @temperature_chart.visible = selected && !@page.bias_voltage?
+      @bias_chart.visible = selected && @page.bias_voltage?
     end
 
     private def capability(p : Position, key : String, received = false) : String
@@ -852,13 +1055,14 @@ module MinknowTui
       @qscore_histogram.values = [] of Float64
       @activity_chart.values = [] of Array(Float64)
       @last_activity_signature = nil
+      @activity_axis.content = ""
       @last_chart_signature = ""
     end
 
     private def update_charts(m : Metrics)
       # Avoid rebuilding graph chrome on every clock tick.
       signature = {m.pass.points, m.fail.points, m.estimated.points, m.temperatures.points, m.bias_voltages.points,
-                   m.qscore_medians.points, m.histogram, m.qscore_histogram, full_histogram?, @window.awidth}.hash.to_s
+                   m.qscore_medians.points, m.histogram, m.qscore_histogram, full_histogram?, @panels.content_width}.hash.to_s
       return if signature == @last_chart_signature
       @last_chart_signature = signature
       @yield_chart.clear_series
@@ -885,28 +1089,56 @@ module MinknowTui
         end
       end
       @qscore_chart.refresh
-      capacity = Math.max(1, (@window.awidth - (compact? ? 4 : 48)) // 5)
-      bars = m.histogram_bars(capacity, full_histogram?)
-      @histogram.values = bars.map(&.count)
-      @histogram.labels = bars.map(&.label)
-      qbars = m.qscore_bars(capacity)
-      @qscore_histogram.values = qbars.map(&.count)
-      @qscore_histogram.labels = qbars.map(&.label)
+      width = Math.max(1, @panels.content_width)
+      bars = m.histogram_bars(Math.max(1, (width + 1) // 5), full_histogram?)
+      fit_histogram(@histogram, bars, width)
+      qbars = m.qscore_bars(Math.max(1, (width + 1) // 4))
+      fit_histogram(@qscore_histogram, qbars, width)
+    end
+
+    private def fit_histogram(chart, bins, width)
+      # Rebin to fit the actual pane (including after a divider drag). The
+      # graph widget silently drops the first bins if its bars overflow.
+      chart.bar_width = Math.max(1, (width + 1) // Math.max(1, bins.size) - 1)
+      chart.values = bins.map(&.count)
+      chart.labels = bins.map(&.label)
     end
 
     private def update_events
-      events = @store.visible_events
-      keys = events.map(&.key)
-      if keys.size >= @event_keys.size && keys.first(@event_keys.size) == @event_keys
-        events.skip(@event_keys.size).each { |event| @events_view.add format_event(event) }
-      elsif keys != @event_keys
-        @events_view.content = events.map { |event| format_event(event) }.join("\n")
+      name = @store.position_id
+      run = @store.run
+      if name && run && run.id != @store.position.try(&.current_run)
+        label = "Events — #{name} during protocol run · #{run.start_label}"
+        if (start = run.started_at) && (finish = run.ended_at)
+          events = @store.position_events(name).select { |event| start <= event.time <= finish }
+          empty_message = "No retained position events in this run's time range."
+        else
+          events = [] of Event
+          empty_message = "Run time range unavailable; cannot place events in this run."
+        end
+        display_events(label, events, empty_message, "%m/%d %H:%M:%S")
+      else
+        label = name ? "Live events — Host + #{name}" : "Live events — Host"
+        display_events(label, @store.visible_events, "", "%H:%M:%S")
       end
-      @event_keys = keys
     end
 
-    private def format_event(event : Event) : String
-      "#{event.time.to_local.to_s("%H:%M:%S")} [#{event.level}] #{event.source}: #{event.message}"
+    private def display_events(label, events, empty_message, stamp)
+      changed = @events_view.label != label
+      @events_view.label = label if changed
+      empty_message = "" unless events.empty?
+      keys = events.map(&.key)
+      if !changed && empty_message == @empty_log_message && keys.first(@event_keys.size) == @event_keys
+        events.skip(@event_keys.size).each { |event| @events_view.add format_event(event, stamp) }
+      else
+        @events_view.content = events.empty? ? empty_message : events.map { |event| format_event(event, stamp) }.join("\n")
+      end
+      @event_keys = keys
+      @empty_log_message = empty_message
+    end
+
+    private def format_event(event : Event, stamp) : String
+      "#{event.time.to_local.to_s(stamp)} [#{event.level}] #{event.source}: #{event.message}"
     end
 
     private def track(dialog : CT::Widget::Dialog)
@@ -916,6 +1148,7 @@ module MinknowTui
         @dialog = nil
         dialog.destroy
         previous_focus.try { |widget| widget.focus if widget.visible_in_tree? }
+        focus_page if quick? && @page.channel_states? && dialog.is_a?(Picker)
         refresh
       end
       dialog.open
@@ -955,7 +1188,7 @@ module MinknowTui
         elsif position.runs.has_key?(values[i - 1].id)
           @store.select_run(values[i - 1].id)
         end
-        show_tab(0) if @store.tab == 4
+        show_page(QuickPage::RunStats) if @page.channel_states?
       end
       track picker
     end
@@ -986,13 +1219,21 @@ module MinknowTui
       track picker
     end
 
-    private def control_key(key : Tput::Key?) : Bool
-      case key
+    private def control_key(event : CT::Event::KeyPress) : Bool
+      case event.key
       when Tput::Key::CtrlQ, Tput::Key::CtrlC then @window.quit
       when Tput::Key::Tab                     then @window.focus_next
       when Tput::Key::ShiftTab                then @window.focus_previous
       when Tput::Key::Escape
-        @store.filter = ""
+        # Closing the filter editor consumes this key before window shortcuts run.
+        return true if event.accepted?
+        if !@store.filter.empty?
+          @store.filter = ""
+        elsif quick?
+          show_browser(@browser.view, @browser_filter)
+        elsif @browser.view.runs?
+          show_browser(RunBrowser::View::Experiments)
+        end
         refresh
       else
         return false
@@ -1005,19 +1246,43 @@ module MinknowTui
       case event.char
       when 'q'
         @window.quit
-      when '1'..'6'
-        show_tab(event.char.to_i - '1'.to_i)
-      when 'p' then pick_position
-      when 'r' then pick_run
-      when 'a' then pick_acquisition
+      when 'o' then show_browser(RunBrowser::View::Positions)
+      when 'e' then show_browser(RunBrowser::View::Experiments)
       when 'i' then inspect_details
       when '?' then track HelpDialog.new(@window)
       when '/' then filter_dialog
       else
-        return unless view_key(event.char) || control_key(event.key)
+        return unless (quick? && quick_key(event.char)) || control_key(event)
       end
       event.accept
       refresh
+    end
+
+    private def quick_key(char : Char?) : Bool
+      case char
+      when '[', ']'
+        pages = available_pages
+        index = pages.index(@page) || 0
+        show_page(pages[(index + (char == ']' ? 1 : -1)) % pages.size])
+      when 'g' then choose_page
+      when '1'..'9'
+        page = QuickPage.from_value(char.ord - '1'.ord)
+        show_page(page) if available_pages.includes?(page)
+      when 'p' then pick_position
+      when 'r' then pick_run
+      when 'a' then pick_acquisition
+      else          return view_key(char)
+      end
+      true
+    end
+
+    private def choose_page
+      pages = available_pages
+      labels = pages.map { |page| "#{page.value + 1}  #{page.title}" }
+      picker = Picker.new(@window, "Quick view pages", labels, pages.index(@page) || 0) do |index|
+        show_page(pages[index]) if available_pages.includes?(pages[index])
+      end
+      track picker
     end
 
     private def view_key(char : Char?) : Bool
@@ -1035,13 +1300,8 @@ module MinknowTui
       return false unless @store.acquisition_id
       case {@store.tab, char}
       when {2, 'h'}
-        return false unless @quality_mode == 0
+        return false unless @page.read_length?
         @full_histogram = !@full_histogram
-      when {2, 'v'}
-        return false unless qscore_enabled?
-        @quality_mode = (@quality_mode + 1) % 3
-      when {3, 'v'}
-        @device_mode = (@device_mode + 1) % 2
       when {5, 'd'}
         @activity_detailed = !@activity_detailed
       when {5, 'u'}
@@ -1052,19 +1312,45 @@ module MinknowTui
       true
     end
 
-    private def show_tab(index : Int32)
-      # Move focus before hiding a page: Crysterm's focus rewind can otherwise
-      # reselect the old tab while a page switch is still in progress.
-      @tabs.tab_bar.focus
-      @tabs.current_index = index
-      @store.tab = @tabs.current_index
-      @store.tab == 4 ? @pores.focus : @tabs.tab_bar.focus
+    private def quick?
+      @screens.current_index == 1
+    end
+
+    private def available_pages
+      QuickPage.values.select do |page|
+        case page
+        when QuickPage::ChannelStates
+          p = @store.position
+          p && p.current_acquisition && p.current_acquisition == @store.acquisition_id && @store.run_id == p.current_run
+        when QuickPage::QHistogram, QuickPage::QOverTime then qscore_enabled?
+        else                                                  page.run_stats? || !!@store.acquisition_id
+        end
+      end
+    end
+
+    private def focus_page
+      @page.channel_states? ? @pores.focus : @page_heading.focus
+    end
+
+    private def show_page(page : QuickPage)
+      @page_heading.focus
+      @page = page
+      @panels.current_index = page.panel
+      @store.tab = page.panel
+      focus_page
+    end
+
+    private def show_browser(view, filter = "")
+      @store.filter = filter if quick? || view != @browser.view
+      @screens.current_index = 0
+      @store.tab = 0
+      @browser.navigate(view)
     end
 
     private def filter_dialog
       dialog = CW::InputDialog.new(parent: @window, width: "90%", height: 8, parse_tags: false)
       @dialog = dialog
-      dialog.open("Filter positions and runs:", @store.filter) do |value|
+      dialog.open("Filter list:", @store.filter) do |value|
         @store.filter = value if value
         @dialog = nil
         dialog.destroy

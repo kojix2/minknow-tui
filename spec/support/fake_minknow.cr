@@ -19,6 +19,7 @@ class FakeMinKnow < GRPC::Service
   property? keep_statistics_open = false
   property? channels_available = false
   property? signal_available = false
+  property? log_available = false
   property? remaining_available = false
   property? basecalling_enabled = true
   property? watch_positions_available = false
@@ -108,10 +109,8 @@ class FakeMinKnow < GRPC::Service
     return GRPC::Status.new(GRPC::StatusCode::UNAUTHENTICATED) unless authorized?(ctx, public_method)
     return watch_positions(writer) if method == "watch_flow_cell_positions"
     return signal_stream(request, writer, ctx) if method == "get_signal_min_max"
-    if method == "stream_instance_activity" && activity_available?
-      writer.send_raw(MA::Instance::StreamInstanceActivityResponse.new.encode)
-      return GRPC::Status.ok
-    end
+    return log_stream(writer, ctx) if method == "get_user_messages"
+    return instance_activity(writer) if method == "stream_instance_activity"
     if method == "stream_updates" && remaining_available?
       update = MA::RunUntil::Update.new
       estimate = MA::RunUntil::EstimatedTimeRemainingUpdate::EstimatedTime.new
@@ -141,6 +140,23 @@ class FakeMinKnow < GRPC::Service
     response.total_count = response.positions.size.to_i32
     sleep positions_delay if positions_delay > 0.seconds
     writer.send_raw(response.encode)
+    GRPC::Status.ok
+  end
+
+  private def instance_activity(writer)
+    return GRPC::Status.unimplemented unless activity_available?
+    writer.send_raw(MA::Instance::StreamInstanceActivityResponse.new.encode)
+    GRPC::Status.ok
+  end
+
+  private def log_stream(writer, ctx)
+    return GRPC::Status.unimplemented unless log_available?
+    message = MA::Log::UserMessage.new
+    message.user_message = "Device log replay"
+    writer.send_raw(message.encode)
+    until ctx.cancelled?
+      sleep 0.02.seconds
+    end
     GRPC::Status.ok
   end
 

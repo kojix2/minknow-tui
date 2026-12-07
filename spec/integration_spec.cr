@@ -15,6 +15,27 @@ private def with_token_file(contents : String, &)
 end
 
 describe "MinKNOW compatibility over local HTTP/2" do
+  it "streams logs for an inspected device and restores the selected device on close" do
+    with_fake_minknow do |api, store, peers, calls|
+      peers.each do |peer|
+        peer.position_names = ["X1", "X4"]
+        peer.log_available = true
+      end
+      api.start
+      wait_for { store.positions["X1"]?.try(&.runs.has_key?("old")) == true }
+      store.select_position("X1")
+      store.select_run("old")
+      wait_for { store.position_events("X1").any?(&.message.==("Device log replay")) }
+      store.inspected_position_id = "X4"
+      wait_for { store.position_events("X4").any?(&.message.==("Device log replay")) }
+      count = calls.count(&.ends_with?("/get_user_messages"))
+      store.inspected_position_id = nil
+      wait_for { calls.count(&.ends_with?("/get_user_messages")) > count }
+      store.position_id.should eq("X1")
+      store.run_id.should eq("old")
+    end
+  end
+
   it "streams calibrated samples on demand and cancels on close or acquisition change" do
     with_fake_minknow do |api, store, peers, calls|
       peers.each(&.signal_available=(true))

@@ -14,37 +14,45 @@ private def snapshot(window, ui, demo, path)
 end
 
 destination = ARGV.first? || "/tmp/minknow-tui-captures"
+# Extra arguments select the terminal geometries to review, e.g. 100x30 160x48.
+geometries = ARGV.size > 1 ? ARGV.skip(1) : %w[120x36 80x24]
+sizes = geometries.map do |geometry|
+  match = /\A([1-9]\d*)x([1-9]\d*)\z/.match(geometry) || abort "Invalid terminal size: #{geometry} (expected COLSxROWS)"
+  {match[1].to_i, match[2].to_i}
+end
 FileUtils.mkdir_p(destination)
-[{120, 36}, {80, 24}].each do |size|
+sizes.each do |size|
   store = MinknowTui::Store.new
   demo = MinknowTui::Demo.new(store)
   window = Crysterm::Window.new(input: IO::Memory.new, output: IO::Memory.new, error: IO::Memory.new,
     width: size[0], height: size[1], default_quit_keys: false,
     terminfo: Unibilium.from_terminal("xterm-256color"), force_unicode: true)
   ui = MinknowTui::UI.new(store, window)
-  %w[overview yield quality device pores activity].each_with_index do |name, tab|
-    window.press(('1'.ord + tab).chr)
+  snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-sequencing-overview"))
+  window.press('e')
+  snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-experiments"))
+  window.press(Tput::Key::Enter)
+  snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-experiment-runs"))
+  window.press('o')
+  window.press(Tput::Key::Enter)
+  window.press('g')
+  snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-quick-view-pages"))
+  window.press(Tput::Key::Escape)
+  %w[overview pores activity yield quality qscore-histogram qscore-time device bias].each_with_index do |name, page|
+    window.press(('1'.ord + page).chr)
     snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-#{name}"))
   end
-  window.press('3')
-  %w[qscore-histogram qscore-time].each do |name|
-    window.press('v')
-    snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-#{name}"))
-  end
-  window.press('v')
+  window.press('5')
   window.press('h')
   snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-histogram-full"))
   window.press('h')
   snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-histogram-auto"))
-  window.press('4')
-  window.press('v')
-  snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-bias"))
-  window.press('6')
+  window.press('3')
   window.press('d')
   snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-activity-detailed"))
   window.press('u')
   snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-activity-absolute"))
-  window.press('5')
+  window.press('2')
   window.press(Tput::Key::End)
   snapshot(window, ui, demo, File.join(destination, "#{size[0]}x#{size[1]}-last-channel"))
   window.press('t')
@@ -109,7 +117,7 @@ File.write(File.join(destination, "README.md"), String.build do |io|
   end
   io << "\nEmbed a screenshot in the main README with:\n\n```markdown\n"
   io << "![Overview](https://raw.githubusercontent.com/" << repository << "/screenshots/120x36-overview.png)\n```\n"
-  %w[120x36 80x24].each do |size|
+  geometries.each do |size|
     io << "\n## " << size << "\n"
     Dir.glob(File.join(destination, "#{size}-*.png")).sort!.each do |path|
       filename = File.basename(path)

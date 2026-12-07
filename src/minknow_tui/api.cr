@@ -449,8 +449,8 @@ module MinknowTui
           if @store.position_id == raw.name
             @store.close_trace
             @details.stop
-            @logs.stop
           end
+          @logs.stop if @selected_position == raw.name
           old[1].stop
           old[2].close
           @positions.delete(raw.name)
@@ -472,13 +472,12 @@ module MinknowTui
       @positions[raw.name] = {p, scope, ch}
       start_position(p, scope, ch)
       # A new channel needs new subscriptions even if the selection is unchanged.
-      if @store.position_id == raw.name
-        @selected_position = nil
-        @selection_generation = UInt64::MAX
-      end
+      @selected_position = nil if @store.log_position_id == raw.name
+      @selection_generation = UInt64::MAX if @store.position_id == raw.name
     end
 
     private def remove_position(id : String)
+      @logs.stop if @selected_position == id
       if old = @positions.delete(id)
         old[1].stop
         old[2].close
@@ -610,18 +609,18 @@ module MinknowTui
 
     private def selection_changed
       sync_trace
-      if @selected_position != @store.position_id
+      if @selected_position != @store.log_position_id
         @logs.stop
         @logs = Scope.new
-        @selected_position = @store.position_id
-        if entry = @positions[@store.position_id]?
+        @selected_position = @store.log_position_id
+        if entry = @positions[@selected_position]?
           p, _, ch = entry
           scope = @logs
           client = MA::Log::LogService::Client.new(ch)
           watch(scope, p.capabilities, "user_messages") do
             request = MA::Log::GetUserMessagesRequest.new
             request.include_old_messages = true
-            consume(scope, client.get_user_messages(request, stream_context)) do |message|
+            consume(scope, client.get_user_messages(request, stream_context), p.capabilities, "user_messages") do |message|
               @store.event(p.name, Decode.name(message.severity, "MESSAGE_SEVERITY_"), message.user_message,
                 Decode.time(message.time) || Time.utc)
             end

@@ -331,6 +331,7 @@ module MinknowTui
     getter events = [] of Event
     @event_keys = Set(String).new
     property position_id : String? = nil
+    property inspected_position_id : String? = nil
     property run_id : String? = nil
     property acquisition_id : String? = nil
     property? follow_current = true
@@ -466,6 +467,14 @@ module MinknowTui
 
     def visible_events : Array(Event)
       events.select { |event| event.source == "Host" || event.source == "TUI" || event.source == position_id }
+    end
+
+    def position_events(name : String)
+      events.select { |event| event.source == name }.sort_by!(&.time)
+    end
+
+    def log_position_id
+      inspected_position_id || position_id
     end
   end
 

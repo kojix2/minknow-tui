@@ -26,6 +26,7 @@ module MinknowTui
         p.simulated = true
         p.port = 8000 + index
         p.connected = index != 3
+        p.capabilities["user_messages"] = "Demo messages"
         p.live.temperature = 35.1
         p.live.temperature_label = "Heatsink"
         3.times do |j|
@@ -54,6 +55,7 @@ module MinknowTui
       @store.select_position("X1")
       @store.event("TUI", "INFO", "Demo mode: generated data, no hardware or network access")
       @store.event("Host", "WARN", "Demo notification: inspect X4 hardware status")
+      @store.event("X4", "ERROR", "Demo device connection lost")
       @store.event("X1", "INFO", "Protocol started")
       update
     end

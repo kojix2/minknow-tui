@@ -4,7 +4,7 @@ require "../src/minknow_tui/ui"
 
 Crysterm::Config.set "screen.headless", Crysterm::Headless::Always
 
-private def with_ui(width, height, iterm2 = false, &)
+private def with_ui(width, height, iterm2 = false, open_run = true, &)
   store = MinknowTui::Store.new
   demo = MinknowTui::Demo.new(store)
   window = Crysterm::Window.new(input: IO::Memory.new, output: IO::Memory.new, error: IO::Memory.new,
@@ -12,6 +12,10 @@ private def with_ui(width, height, iterm2 = false, &)
   window.tput.emulator.iterm2 = true if iterm2
   interface = MinknowTui::UI.new(store, window)
   window.repaint
+  if open_run
+    window.press(Tput::Key::Enter)
+    window.repaint
+  end
   begin
     yield store, demo, interface, window
   ensure
@@ -21,22 +25,190 @@ private def with_ui(width, height, iterm2 = false, &)
 end
 
 describe "minknow-tui headless UI" do
+  it "applies a run filter to the list, then opens and returns to the chosen result" do
+    with_ui(80, 24, open_run: false) do |store, _, interface, window|
+      window.press('e')
+      window.press(Tput::Key::Enter)
+      window.press('/')
+      window.type("sample-2")
+      window.press(Tput::Key::Enter)
+      window.focused.should be(interface.browser)
+      store.filter.should eq("sample-2")
+      window.press('/')
+      window.type("discard")
+      window.press(Tput::Key::Escape)
+      store.filter.should eq("sample-2")
+      interface.browser.rows.skip(1).map(&.[2]).should eq(Array.new(4, "sample-2"))
+      window.press(Tput::Key::Down)
+      window.press('i')
+      interface.dialog.as(MinknowTui::DetailsDialog).body.content.should contain("demo-X2-protocol-1")
+      window.press(Tput::Key::Escape)
+      window.press(Tput::Key::Enter)
+      store.run_id.should eq("demo-X2-protocol-1")
+      window.press(Tput::Key::Escape)
+      store.filter.should eq("sample-2")
+      interface.browser.selected_key.should eq({"X2", "demo-X2-protocol-1"})
+      window.press(Tput::Key::Escape)
+      store.filter.should be_empty
+    end
+  end
+
+  it "inspects the highlighted position and follows new messages without switching runs" do
+    with_ui(80, 24, open_run: false) do |store, _, interface, window|
+      original = store.run_id
+      window.press(Tput::Key::End)
+      window.press('i')
+      store.log_position_id.should eq("X4")
+      body = interface.dialog.as(MinknowTui::DetailsDialog).body
+      body.content.should contain("Simulated hardware communication error")
+      body.content.should contain("Demo device connection lost")
+      store.event("X4", "WARN", "Connection retry")
+      store.event("X1", "WARN", "Unrelated warning")
+      interface.refresh
+      body.content.should contain("Connection retry")
+      body.content.should_not contain("Unrelated warning")
+      window.press(Tput::Key::Escape)
+      store.log_position_id.should eq(store.position_id)
+      store.run_id.should eq(original)
+      interface.browser.selected_key.should eq({"X4", ""})
+    end
+  end
+
+  it "shows retained position events from the selected protocol run's time range" do
+    with_ui(80, 24) do |store, _, interface, _|
+      old = store.positions["X1"].history[1]
+      at = old.started_at || fail "Expected a start time"
+      store.event("X1", "WARN", "Past warning", at)
+      store.event("X1", "INFO", "Past finish", old.ended_at || fail "Expected an end time")
+      store.event("X2", "WARN", "Wrong position", at)
+      store.event("X1", "WARN", "Today")
+      store.select_run(old.id)
+      interface.refresh
+      interface.events_view.label.to_s.should contain("during protocol run")
+      text = interface.events_view.content
+      text.should contain("Past warning")
+      text.should contain("Past finish")
+      text.should_not contain("Wrong position")
+      text.should_not contain("Today")
+      old.ended_at = nil
+      interface.refresh
+      interface.events_view.content.should contain("time range unavailable")
+      store.select_run(store.positions["X1"].history.last.id)
+      interface.refresh
+      interface.events_view.content.should contain("No retained position events")
+      store.follow_current_run
+      interface.refresh
+      interface.events_view.content.should contain("Today")
+    end
+  end
+
+  [{80, 24}, {120, 36}].each do |size|
+    it "opens the same Quick view from both browsers at #{size}" do
+      with_ui(size[0], size[1], open_run: false) do |store, _, interface, window|
+        window.dump.to_s.should contain("Sequencing Overview")
+        window.dump.to_s.should contain("Hardware Error")
+        window.press(Tput::Key::Enter)
+        window.press('g')
+        picker = interface.dialog.as(MinknowTui::Picker)
+        picker.list.items.should contain("8  Temperature history")
+        picker.list.current_index = picker.list.items.index!("7  Q score over time")
+        window.press(Tput::Key::Enter)
+        interface.page.should eq(MinknowTui::QuickPage::QOverTime)
+        window.press('[')
+        interface.page.should eq(MinknowTui::QuickPage::QHistogram)
+        window.press(Tput::Key::Escape)
+        window.repaint
+        window.dump.to_s.should contain("Sequencing Overview")
+        window.press('e')
+        window.press(Tput::Key::Enter)
+        interface.browser.view.runs?.should be_true
+        window.press(Tput::Key::Down)
+        window.press(Tput::Key::Enter)
+        interface.page.should eq(MinknowTui::QuickPage::RunStats)
+        store.run_id.should_not eq(store.position.try(&.current_run))
+        window.press('g')
+        interface.dialog.as(MinknowTui::Picker).list.items.should_not contain("2  Channel states")
+        window.press(Tput::Key::Escape)
+        window.press(Tput::Key::Escape)
+        window.repaint
+        window.dump.to_s.should contain("Experiments / experiment-01")
+        window.press(Tput::Key::Escape)
+        interface.browser.view.experiments?.should be_true
+      end
+    end
+  end
+
+  it "fits quick navigation, activity hints and the page chooser across terminal sizes" do
+    [{80, 24}, {100, 30}, {160, 24}, {200, 60}].each do |width, height|
+      with_ui(width, height) do |_, _, interface, window|
+        window.press('3')
+        window.repaint
+        lines = window.dump.to_s.lines.select(&.starts_with?("|"))
+        heading = lines.find(&.includes?("Pore activity")) || fail "Missing page heading"
+        heading.should contain("g pages")
+        lines.last.should contain("u unit")
+        lines.last.should contain("q quit")
+        if interface.positions_view.visible_in_tree?
+          lines.any?(&.includes?("Hardware Error")).should be_true
+          interface.positions_view.overflows_x?.should be_false
+        end
+        window.press('g')
+        window.repaint
+        chooser = interface.dialog.as(MinknowTui::Picker)
+        chooser.aheight.should eq(chooser.list.items.size + 2)
+        chooser.awidth.should be <= 32
+        window.dump.to_s.should contain("9  Bias voltage history")
+      end
+    end
+  end
+
+  it "reflows the same open page one column or row at a time" do
+    with_ui(80, 24) do |_, _, interface, window|
+      window.press('3')
+      window.unpin_width
+      window.unpin_height
+      previous_side = 0
+      (80..161).each do |width|
+        window.emit(Crysterm::Event::DeviceResize, Crysterm::Size.new(width, 24))
+        interface.refresh
+        window.repaint
+        side = interface.compact? ? 0 : interface.positions_view.awidth
+        side.should be >= previous_side
+        (side - previous_side).should be <= 1 if previous_side > 0
+        previous_side = side
+        unless interface.compact?
+          interface.positions_view.overflows_x?.should be_false
+          interface.positions_view.rows.map(&.last).should contain("Hardware Error")
+        end
+        interface.page.pore_activity?.should be_true
+      end
+      previous_log = interface.events_view.aheight
+      (24..60).each do |height|
+        window.emit(Crysterm::Event::DeviceResize, Crysterm::Size.new(161, height))
+        interface.refresh
+        window.repaint
+        interface.positions_view.awidth.should eq(previous_side)
+        (interface.events_view.aheight - previous_log).in?(0..1).should be_true
+        previous_log = interface.events_view.aheight
+      end
+    end
+  end
+
   it "aligns yield fields and stacks them when the pane narrows" do
     with_ui(120, 36) do |store, demo, interface, window|
-      window.press('2')
+      window.press('4')
       window.repaint
       screen = window.dump.to_s
       screen.should match(/Pass yield +8\.20 Gb +Pass basecalls +1\.05 M/)
       screen.should match(/Estimated yield +9\.30 Gb +Acquired reads +1\.10 M/)
-      tabs = interface.tabs
-      window.cell_rows[tabs.atop + 1].chars[tabs.aleft, tabs.awidth].all?(' ').should be_true
+      screen.should contain("Quick view  ·  Cumulative output")
 
       position = store.positions["X1"]
       position.capabilities["detail.yield"] = "{bold}API issue{/bold}"
       interface.refresh
       window.repaint
       window.dump.to_s.should contain("{bold}API issue{/bold}")
-      window.dump.to_s.lines.index(&.includes?("Yield (bases)")).should eq(screen.lines.index(&.includes?("Yield (bases)")))
+      window.dump.to_s.lines.index(&.includes?("Acquisition seconds")).should eq(screen.lines.index(&.includes?("Acquisition seconds")))
 
       window.unpin_width
       window.unpin_height
@@ -49,8 +221,8 @@ describe "minknow-tui headless UI" do
       pass_row = lines.index(&.includes?("Pass yield")) || fail "Missing pass yield"
       lines[pass_row + 1].should match(/Pass basecalls +1\.05 M/)
       lines.any?(&.includes?("Acquired reads")).should be_true
-      lines.any?(&.includes?("Yield (bases)")).should be_true
-      window.press('3')
+      lines.any?(&.includes?("Acquisition seconds")).should be_true
+      window.press('5')
       demo.update
       interface.refresh
       window.repaint
@@ -196,7 +368,7 @@ describe "minknow-tui headless UI" do
       position = store.positions["X1"]
       position.device = "{bold}機器{/bold}"
       position.error = "{red-fg}check device{/red-fg}"
-      window.press('4')
+      window.press('8')
       interface.refresh
       window.repaint
       text = window.dump.to_s
@@ -204,7 +376,7 @@ describe "minknow-tui headless UI" do
       text.should contain(position.error)
       text.should match(/Channels: +512/)
 
-      window.press('5')
+      window.press('2')
       position.update_channel(1, MinknowTui::ChannelState.new("pore", 1_u32))
       position.capabilities["channels"] = "{bold}status{/bold}"
       interface.refresh
@@ -275,7 +447,7 @@ describe "minknow-tui headless UI" do
 
   it "opens the selected live pore trace and restores the pore grid on Escape" do
     with_ui(80, 24) do |store, demo, interface, window|
-      window.press('5')
+      window.press('2')
       window.press(Tput::Key::Left)
       window.press('t')
       trace = store.trace || fail "Expected a trace for the selected channel"
@@ -303,7 +475,7 @@ describe "minknow-tui headless UI" do
     with_ui(120, 36) do |store, _, interface, window|
       position = store.positions["X1"]
       position.update_channel(33, MinknowTui::ChannelState.new("pore", 3_u32))
-      window.press('5')
+      window.press('2')
       window.press(Tput::Key::Home)
       interface.pores.selected_channel.should eq(33)
       window.press('v')
@@ -368,9 +540,7 @@ describe "minknow-tui headless UI" do
   it "draws a lone Q-score sample as a marker without inventing more samples" do
     with_ui(120, 36) do |store, _, interface, window|
       store.detail.qscore_medians.replace([{0.0, 10.31}])
-      window.press('3')
-      window.press('v')
-      window.press('v')
+      window.press('7')
       interface.refresh
       window.repaint
       chart = interface.qscore_chart
@@ -496,7 +666,7 @@ describe "minknow-tui headless UI" do
         "custom" => MinknowTui::StateStyle.new("Custom", "", "", 1_u32),
         "pore"   => MinknowTui::StateStyle.new("Pore available", "", "", 2_u32),
       }
-      window.press('5')
+      window.press('2')
       interface.refresh
       window.repaint
       interface.pores.legend.dump.to_s.should contain("? Custom:   0  P Pore available:   0  S Sequencing:   0")
@@ -505,7 +675,7 @@ describe "minknow-tui headless UI" do
 
   [{120, 36}, {80, 24}].each do |size|
     it "distinguishes same-sample history, live pores and following at #{size}" do
-      with_ui(size[0], size[1]) do |store, demo, interface, window|
+      with_ui(size[0], size[1]) do |store, _, interface, window|
         position = store.positions["X1"]
         live, old, older = position.history
         live.sample = old.sample = "tui-playback"
@@ -545,27 +715,18 @@ describe "minknow-tui headless UI" do
         window.repaint
         details.child_base.should be > 0
         window.press(Tput::Key::Escape)
-        ['2', '3', '4', '6'].each do |key|
+        ['4', '5', '8', '3'].each do |key|
           window.press(key)
           window.repaint
           window.dump.to_s.should contain("HISTORY X1  ·  11/18 21:08")
         end
-        window.press('5')
-        demo.update
-        interface.refresh
-        window.repaint
-        window.dump.to_s.should contain("LIVE X1  ·  Current channels")
-        window.press('i')
-        details = interface.dialog.as(MinknowTui::TextDialog).body
-        details.content.should contain(live.acquisitions.last)
-        details.content.should_not contain(old.id)
-        window.press(Tput::Key::Escape)
-        window.press('1')
+        window.press('2')
+        interface.page.channel_states?.should be_false
         store.run_id.should eq(old.id)
-        window.press('5')
+        window.press('1')
         window.press('r')
         window.press(Tput::Key::Enter)
-        interface.tabs.current_index.should eq(0)
+        interface.panels.current_index.should eq(0)
         store.run_id.should eq(live.id)
         store.acquisition_id.should eq(position.current_acquisition)
         window.repaint
@@ -580,11 +741,11 @@ describe "minknow-tui headless UI" do
         position.pore_layout = nil
         position.clear_pore_snapshot
         position.state_styles.clear
-        window.press('5')
+        window.press('2')
         interface.refresh
         window.repaint
         legend = interface.pores.legend
-        (legend.atop + legend.aheight).should be <= (interface.tabs.atop + interface.tabs.aheight)
+        (legend.atop + legend.aheight).should be <= (interface.panels.atop + interface.panels.aheight)
         initial = legend.dump.to_s
         initial.should contain("S strand:    0  A adapter:    0  P pore:    0")
 
@@ -635,7 +796,7 @@ describe "minknow-tui headless UI" do
           position.update_channel(index + 1, MinknowTui::ChannelState.new(name))
           position.state_styles[name] = MinknowTui::StateStyle.new(name, colour, "", 0_u32)
         end
-        window.press('5')
+        window.press('2')
         interface.refresh
         window.repaint
         grid = interface.pores.grid
@@ -680,7 +841,7 @@ describe "minknow-tui headless UI" do
 
     it "navigates live channels and a 3000-channel device at #{size}" do
       with_ui(size[0], size[1]) do |store, demo, interface, window|
-        window.press('5')
+        window.press('2')
         demo.update
         interface.refresh
         window.repaint
@@ -704,9 +865,13 @@ describe "minknow-tui headless UI" do
         interface.refresh
         window.repaint
         window.press('i')
-        interface.dialog.as(MinknowTui::TextDialog).body.content.should contain("demo-X1-protocol-0-sequencing")
+        interface.dialog.as(MinknowTui::TextDialog).body.content.should contain("demo-X1-protocol-1-sequencing")
         window.press(Tput::Key::Escape)
+        other = store.positions["X2"]
+        other.current_run = other.history.first.id
+        other.current_acquisition = other.history.first.acquisitions.last
         store.select_position("X2")
+        window.press('2')
         demo.update
         interface.refresh
         window.repaint
@@ -720,12 +885,12 @@ describe "minknow-tui headless UI" do
         interface.pores.selected_channel.should eq(2999)
         window.press(Tput::Key::Home)
         interface.pores.selected_channel.should eq(1)
-        window.press('3')
-        interface.tabs.current_index.should eq(2)
+        window.press('5')
+        interface.panels.current_index.should eq(2)
         interface.refresh
         window.repaint
         interface.pores.visible?.should be_false
-        window.dump.to_s.should_not contain("LIVE X2")
+        window.dump.to_s.should contain("LIVE X2")
         window.dump.to_s.should contain("Read length")
         window.press('i')
         body = interface.dialog.as(MinknowTui::TextDialog).body
@@ -741,7 +906,7 @@ describe "minknow-tui headless UI" do
         output = window.output.as(IO::Memory)
         [1, 2, 3, 0, 3, 1, 0].each do |tab|
           output.clear
-          interface.tabs.current_index = tab
+          window.press(['1', '4', '5', '8'][tab])
           store.tab.should eq(tab)
           output.to_s.should contain("\e[2J")
           demo.update
@@ -761,7 +926,7 @@ describe "minknow-tui headless UI" do
     it "clears terminal graphics when switching between Host and a position at #{size}" do
       with_ui(size[0], size[1]) do |store, demo, interface, window|
         output = window.output.as(IO::Memory)
-        ['1', '2', '3', '4'].each do |tab|
+        ['1', '4', '5', '8'].each do |tab|
           window.press(tab)
           [nil, "X1"].each do |position|
             output.clear
@@ -784,16 +949,16 @@ describe "minknow-tui headless UI" do
 
     it "renders and navigates positions, runs, acquisitions and statistics at #{size}" do
       with_ui(size[0], size[1]) do |store, demo, interface, window|
-        interface.compact?.should eq(size[0] < 100)
+        interface.compact?.should eq(!interface.positions_view.visible_in_tree?)
         window.dump.to_s.should contain("LIVE X1")
         window.dump.to_s.should contain("Pass yield:")
-        window.press('2')
+        window.press('4')
         window.repaint
         if size[1] <= 24
           window.dump.to_s.should contain("■ Pass yield")
           window.dump.to_s.should_not contain("Yield (bases)")
         end
-        window.press('3')
+        window.press('5')
         demo.update
         interface.refresh
         window.repaint
@@ -806,19 +971,18 @@ describe "minknow-tui headless UI" do
         window.press('h')
         window.repaint
         window.dump.to_s.should contain("Trim 1% each end")
-        window.press('v')
-        interface.quality_mode.should eq(1)
+        window.press(']')
+        interface.page.should eq(MinknowTui::QuickPage::QHistogram)
         store.tab.should eq(2)
         window.repaint
         window.dump.to_s.should contain("Q score histogram")
-        window.press('v')
+        window.press(']')
         window.repaint
         window.dump.to_s.should contain("Q score over time")
-        window.press('4')
-        window.press('v')
+        window.press('9')
         window.repaint
         window.dump.to_s.should match(/Bias voltage: +-?[\d.]+ mV/)
-        window.press('6')
+        window.press('3')
         window.repaint
         window.dump.to_s.should contain("Pore activity")
         window.dump.to_s.should match(/Elapsed: +0–120 min +Bucket width: +5 min/)
@@ -859,22 +1023,21 @@ describe "minknow-tui headless UI" do
   it "returns to read length when basecalling is off and shows only applicable graph keys" do
     with_ui(80, 24) do |store, _, interface, window|
       window.dump.to_s.should_not contain("v graph")
-      window.press('3')
-      window.press('v')
-      interface.quality_mode.should eq(1)
+      window.press('6')
+      interface.page.should eq(MinknowTui::QuickPage::QHistogram)
       store.detail.basecalling_enabled = false
       interface.refresh
-      window.press('v')
+      window.press('6')
       window.repaint
-      interface.quality_mode.should eq(0)
+      interface.page.should eq(MinknowTui::QuickPage::ReadLength)
       text = window.dump.to_s
       text.should contain("Basecalling off")
       text.should contain("h range")
       text.should_not contain("v graph")
       text.should_not contain("1/3")
-      window.press('4')
+      window.press('8')
       window.repaint
-      window.dump.to_s.should contain("v graph")
+      window.dump.to_s.should contain("Temperature history")
     end
   end
 
