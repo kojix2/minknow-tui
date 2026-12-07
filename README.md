@@ -76,8 +76,10 @@ default; the rest of the sidebar is available for run history. Larger position
 lists scroll. Manual divider adjustments are kept until the position count changes.
 The Device column uses short model names such as `P2 Solo` and `Mk1C`.
 
-Each Runs entry shows the sample and state, start time, duration, acquisition
-count, experiment and kit. Press `r` to browse history with a details preview;
+Runs shows one row per protocol with its start time, sample and state. The
+current run appears first, and `›` marks the run selected for viewing. An empty
+sample is shown as `(no sample)`. Press `r` to browse history and preview the
+full state, duration, acquisition count, experiment, kit and run ID;
 `Tab` switches between the list and scrollable details. Enter selects a run,
 while Esc closes the browser without changing the selection.
 

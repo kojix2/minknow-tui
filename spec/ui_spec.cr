@@ -124,10 +124,12 @@ describe "minknow-tui headless UI" do
           window.repaint
           view = interface.runs_view
           text = window.dump(view.aleft, view.aleft + view.awidth, view.atop, view.atop + view.aheight).to_s
-          ["Completed", "11/18 21:08", "00:10:00", "experiment-01", "SQK-LSK114", "2 acq"].each { |value| text.should contain(value) }
+          text.lines.find { |line| line.includes?("11/18 21:08") }.to_s.should contain("Done")
+          view.rows.size.should eq(position.history.size + 1)
           interface.runs_view.focus
           window.press(Tput::Key::Down)
           store.run_id.should eq(old.id)
+          view.rows[2].first.should start_with("› ")
           window.press(Tput::Key::Down)
           store.run_id.should eq(older.id)
           window.press(Tput::Key::Up)
@@ -231,18 +233,22 @@ describe "minknow-tui headless UI" do
       runs.each(&.sample=("長いサンプル名" * 10))
       runs[0].state = "Running"
       runs[1].state = "Finished With Error"
+      runs[2].sample = ""
+      runs[2].state = "Stopped By User"
       interface.refresh
       window.repaint
       text = window.dump(view.aleft, view.aleft + view.awidth, view.atop, view.atop + view.aheight).to_s
       text.should contain("Running")
-      text.should contain("Finished With Error")
+      text.should contain("Error")
+      text.should contain("User stop")
+      text.should contain("(no sample)")
       text.should contain("…")
       window.unpin_width
       window.unpin_height
       window.emit(Crysterm::Event::DeviceResize, Crysterm::Size.new(140, 44))
       interface.refresh
       window.repaint
-      window.dump(view.aleft, view.aleft + view.awidth, view.atop, view.atop + view.aheight).to_s.should contain("Finished With Error")
+      window.dump(view.aleft, view.aleft + view.awidth, view.atop, view.atop + view.aheight).to_s.should contain("User stop")
     end
   end
 

@@ -158,7 +158,7 @@ module MinknowTui
       @sidebar = CW::Splitter.new(orientation: :vertical)
       @positions_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false)
       @positions_view.label = "Positions"
-      @runs_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false)
+      @runs_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
       @runs_view.label = "Runs — API history"
       @sidebar.add_widget @positions_view
       @sidebar.add_widget @runs_view
@@ -381,21 +381,34 @@ module MinknowTui
         @position_row_count = rows.size
       end
       @positions_view.current_index = (@position_keys.index(@store.position_id) || 0) + 1
+      update_runs_list
+    end
+
+    private def update_runs_list
       runs = matching_runs
-      @run_keys = runs.flat_map { |run| [run.id, run.id, run.id] }
-      width = Math.max(8, @runs_view.awidth - 4)
-      state_width = Math.min(Math.max(5, runs.max_of? { |run| display_width(run.state) } || 5), Math.max(5, width - 6))
-      name_width = Math.max(1, width - state_width - 3)
-      rows = [["Run / sample · state"]] + runs.flat_map do |run|
-        title = "#{fit_cell(run.label, name_width)} · #{fit_cell(run.state, state_width)}"
-        timing = "#{run.start_label} · #{history_elapsed(run)} · #{run.acquisitions.size} acq"
-        settings = [run.experiment, run.kit].reject(&.empty?).join(" · ")
-        [[title], [fit_cell("  #{timing}", width)], [fit_cell("  #{settings.empty? ? "—" : settings}", width)]]
+      @run_keys = runs.map(&.id)
+      # Reserve 13 cells for the selection marker and timestamp, 9 for state,
+      # and 3 for table separators and the trailing spare cell.
+      sample_width = Math.max(1, @runs_view.content_width - 13 - 9 - 3)
+      rows = [["  Started", "Sample", "State"]] + runs.map do |run|
+        marker = run.id == @store.run_id ? "› " : "  "
+        start = run.started_at ? run.start_label : "—"
+        sample = run.sample.empty? ? "(no sample)" : run.sample
+        [marker + start, fit_cell(sample, sample_width), short_run_state(run.state)]
       end
       @runs_view.rows = rows unless @runs_view.rows == rows
-      @runs_view.non_selectable_rows = (0...rows.size).reject { |i| i % 3 == 1 }
       @runs_view.current_index = (@run_keys.index(@store.run_id) || 0) + 1 unless runs.empty?
-      @runs_view.label = "Runs: #{MinknowTui.text(@store.position_id || "Host")} · r details"
+      @runs_view.label = "Runs · #{MinknowTui.text(@store.position_id || "Host")} · r Browse"
+    end
+
+    private def short_run_state(state : String) : String
+      case state
+      when "Completed"                                                        then "Done"
+      when "Stopped By User"                                                  then "User stop"
+      when .starts_with?("Waiting For ")                                      then "Waiting"
+      when .starts_with?("Finished With "), .starts_with?("Finished Unable ") then "Error"
+      else                                                                         fit_cell(state, 9)
+      end
     end
 
     private def device_label(position : Position) : String
