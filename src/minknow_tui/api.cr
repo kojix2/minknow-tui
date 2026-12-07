@@ -186,6 +186,7 @@ module MinknowTui
             break
           rescue ex
             @store.connection = self.class.failure(ex)
+            report_manager_tls_failure(ex)
             @root.pause(scaled_interval(delay.seconds))
             delay = Math.min(delay * 2, 30)
           end
@@ -210,8 +211,7 @@ module MinknowTui
     end
 
     private def channel(config : ConnectionConfig) : GRPC::Channel
-      GRPC::Channel.new(config.address, tls_context: config.tls_context,
-        endpoint_config: GRPC::EndpointConfig.new(connect_timeout: 5.seconds))
+      config.channel(endpoint_config: GRPC::EndpointConfig.new(connect_timeout: 5.seconds))
     end
 
     private def context : GRPC::ClientContext
@@ -344,6 +344,7 @@ module MinknowTui
 
     def self.failure(ex : Exception) : String
       return "Invalid MINKNOW_TRUSTED_CA: not a certificate file path" if ex.is_a?(ConnectionConfig::InvalidCAPath)
+      return "TLS error (see Events)" if ex.is_a?(OpenSSL::Error)
       if ex.is_a?(GRPC::StatusError)
         case ex.code
         when GRPC::StatusCode::UNIMPLEMENTED                                        then return "Unsupported"
@@ -353,6 +354,12 @@ module MinknowTui
         end
       end
       "Reconnecting (#{ex.class})"
+    end
+
+    private def report_manager_tls_failure(ex : Exception)
+      return unless ex.is_a?(OpenSSL::Error) || ex.is_a?(ConnectionConfig::InvalidCAPath)
+      message = "Manager #{@config.authority} TLS: #{ex.message}. CA source: #{@config.tls_ca_source}"
+      @store.event("TUI", "WARN", message, key: "manager-tls:#{message}")
     end
 
     # ServerStream#each does not raise for trailer errors in this transport.
@@ -386,7 +393,10 @@ module MinknowTui
       if scope.active?
         previous = caps[key]?
         caps[key] = self.class.failure(ex)
-        @store.connection = caps[key] if key == "manager_health"
+        if key == "manager_health"
+          @store.connection = caps[key]
+          report_manager_tls_failure(ex)
+        end
         if previous != caps[key] && caps[key] != "Not applicable / no active run"
           @store.event("TUI", "WARN", "#{key}: #{caps[key]}")
         end

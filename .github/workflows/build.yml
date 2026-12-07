@@ -92,6 +92,7 @@ jobs:
               'apk add --no-cache bash build-base cmake curl pkgconf git binutils \
                 openssl-dev openssl-libs-static gc-dev gc-static pcre2-dev pcre2-static \
                 yaml-dev yaml-static zlib-dev zlib-static ncurses-terminfo-base
+               if [ "$CI_MODE" = check ]; then apk add --no-cache openssl; fi
                exec bash .github/scripts/build.sh "$CI_MODE"'
             # Run outside Alpine as well, to catch runtime dependencies.
             if [[ "$CI_MODE" == release ]]; then

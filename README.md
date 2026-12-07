@@ -116,11 +116,15 @@ and authentication errors do not trigger port changes.
 With TLS enabled, `MINKNOW_TRUSTED_CA` takes precedence for any host. If set,
 it must point to a certificate file; an invalid path is an error, not a fallback.
 Otherwise, for `localhost`, `127.0.0.1`, or `::1`, the TUI checks only MinKNOW's
-standard CA paths for the current OS. On Linux it checks
-`/data/rpc-certs/minknow/ca.crt` and then
-`/var/lib/minknow/data/rpc-certs/minknow/ca.crt`. Other hosts, or connections
-with discovery disabled, use the normal TLS trust store unless a CA is
-explicitly supplied. TLS certificate and hostname verification remain enabled.
+standard CA paths for the current OS. On Linux it considers both
+`/data/rpc-certs/minknow/ca.crt` and
+`/var/lib/minknow/data/rpc-certs/minknow/ca.crt`. It can retry the TLS handshake
+on the same endpoint with another candidate when a CA fails to load or the
+handshake fails. The CA candidates are never combined into one trust store.
+Other hosts, or connections with discovery disabled, use
+the normal TLS trust store unless a CA is explicitly supplied. TLS certificate
+and hostname verification remain enabled. Manager TLS failures report the
+error and CA source in Events.
 
 Local token discovery and unary calls time out after five seconds. Remote
 connections require explicit authentication and a matching certificate.
@@ -232,3 +236,7 @@ For a model-only edit, `crystal spec spec/model_spec.cr` avoids compiling the
 API and UI dependencies. Ordinary CI runs every spec. Fake-peer tests use
 shorter polling intervals; production polling and RPC deadlines keep
 their normal values.
+
+The TLS specs require the `openssl` command on `PATH` to generate certificates
+and keys in a private temporary directory. The suite removes the directory
+when it finishes. The application does not run the `openssl` command.
