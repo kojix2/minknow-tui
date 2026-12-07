@@ -2,7 +2,7 @@
 
 Generated with `tools/capture.cr`; all data is simulated.
 
-Source: [a9dd9935da8cce03a6af322f31487bb83faff1ff](https://github.com/kojix2/minknow-tui/commit/a9dd9935da8cce03a6af322f31487bb83faff1ff)
+Source: [fd02dc549b0cd8f68f98d9e723b284240c169860](https://github.com/kojix2/minknow-tui/commit/fd02dc549b0cd8f68f98d9e723b284240c169860)
 
 Embed a screenshot in the main README with:
 
