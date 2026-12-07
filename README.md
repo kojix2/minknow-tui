@@ -2,7 +2,7 @@
 
 Generated with `tools/capture.cr`; all data is simulated.
 
-Source: [752b4db228556abab68ef33d06104c58db486888](https://github.com/kojix2/minknow-tui/commit/752b4db228556abab68ef33d06104c58db486888)
+Source: [5e0e37dfa61368766c0ade85467b2d32eca002a1](https://github.com/kojix2/minknow-tui/commit/5e0e37dfa61368766c0ade85467b2d32eca002a1)
 
 Embed a screenshot in the main README with:
 
@@ -151,6 +151,148 @@ Embed a screenshot in the main README with:
 ### Yield
 
 ![Yield](120x36-yield.png)
+
+## 100x30
+
+### Acquisitions
+
+![Acquisitions](100x30-acquisitions.png)
+
+### Activity Absolute
+
+![Activity Absolute](100x30-activity-absolute.png)
+
+### Activity Detailed
+
+![Activity Detailed](100x30-activity-detailed.png)
+
+### Activity
+
+![Activity](100x30-activity.png)
+
+### Bias
+
+![Bias](100x30-bias.png)
+
+### Current Trace
+
+![Current Trace](100x30-current-trace.png)
+
+### Details
+
+![Details](100x30-details.png)
+
+### Device
+
+![Device](100x30-device.png)
+
+### Events Following
+
+![Events Following](100x30-events-following.png)
+
+### Events Paused
+
+![Events Paused](100x30-events-paused.png)
+
+### Events Scrolled
+
+![Events Scrolled](100x30-events-scrolled.png)
+
+### Experiment Runs
+
+![Experiment Runs](100x30-experiment-runs.png)
+
+### Experiments
+
+![Experiments](100x30-experiments.png)
+
+### Filtered
+
+![Filtered](100x30-filtered.png)
+
+### Help
+
+![Help](100x30-help.png)
+
+### Histogram Auto
+
+![Histogram Auto](100x30-histogram-auto.png)
+
+### Histogram Full
+
+![Histogram Full](100x30-histogram-full.png)
+
+### Host To Position
+
+![Host To Position](100x30-host-to-position.png)
+
+### Host
+
+![Host](100x30-host.png)
+
+### Last Channel
+
+![Last Channel](100x30-last-channel.png)
+
+### Overview
+
+![Overview](100x30-overview.png)
+
+### Pores
+
+![Pores](100x30-pores.png)
+
+### Positions
+
+![Positions](100x30-positions.png)
+
+### Qscore Histogram
+
+![Qscore Histogram](100x30-qscore-histogram.png)
+
+### Qscore Time
+
+![Qscore Time](100x30-qscore-time.png)
+
+### Quality
+
+![Quality](100x30-quality.png)
+
+### Quick View Pages
+
+![Quick View Pages](100x30-quick-view-pages.png)
+
+### Return 1
+
+![Return 1](100x30-return-1.png)
+
+### Return 2
+
+![Return 2](100x30-return-2.png)
+
+### Return 3
+
+![Return 3](100x30-return-3.png)
+
+### Return 4
+
+![Return 4](100x30-return-4.png)
+
+### Run Details
+
+![Run Details](100x30-run-details.png)
+
+### Runs
+
+![Runs](100x30-runs.png)
+
+### Sequencing Overview
+
+![Sequencing Overview](100x30-sequencing-overview.png)
+
+### Yield
+
+![Yield](100x30-yield.png)
 
 ## 80x24
 
