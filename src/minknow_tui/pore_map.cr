@@ -1,6 +1,7 @@
 require "crysterm"
 require "./model"
 require "./theme"
+require "./tab_fields"
 
 module MinknowTui
   class PoreMap < Crysterm::Widgets::Box
@@ -90,7 +91,7 @@ module MinknowTui
 
     def initialize(**options)
       super(**options, layout: Crysterm::Layout::Dock.new)
-      @info = Crysterm::Widgets::ScrollableText.new(parent: self, height: 2, layout_hint: :top, parse_tags: false)
+      @info = Crysterm::Widgets::ScrollableText.new(parent: self, height: 2, layout_hint: :top, parse_tags: true)
       @legend = Crysterm::Widgets::ScrollableText.new(parent: self, height: 4, layout_hint: :bottom,
         keys: true, vi_keys: true, parse_tags: true, wrap_content: true, scrollbar_policy: :always_on)
       @grid = Grid.new(parent: self, layout_hint: :center, keys: true, parse_tags: true,
@@ -159,9 +160,19 @@ module MinknowTui
       status = p.capabilities["channels"]? || "Waiting for channel stream"
       stamp = p.pore_updated_at.try(&.to_local.to_s("%H:%M:%S")) || "not received"
       mode = @geometry.map ? (@show_wells ? "Physical wells" : "Physical channels") : "Channel order"
-      cursor = selected.well ? " | map well #{selected.well}" : ""
-      info.content = "Channel #{selected_channel}/#{p.channels}: #{state.try(&.name) || "not received"} | well #{state.try(&.well) || "—"}\n" +
-                     "#{mode}#{cursor}  ·  #{status}  ·  Last data: #{stamp}"
+      fields = TabFields.new(info, 0)
+      selection = fields.field("Channel", "#{selected_channel}/#{p.channels}") + "    " +
+                  fields.field("Well", state.try(&.well.to_s) || "—") + "    " +
+                  fields.field("State", state.try(&.name) || "not received")
+      map = "{bold}#{mode}{/bold}"
+      map += "    " + fields.field("Map well", selected.well.to_s) if selected.well
+      stream = fields.field("Stream", status)
+      updated = fields.field("Updated", stamp)
+      # Keep the selection and the map in place as names and status messages change.
+      narrow = info.content_width < 68 || !selected.well.nil?
+      rows = narrow ? 3 : 2
+      info.height = rows unless info.height == rows
+      info.content = selection + "\n" + map + (narrow ? "\n" : "    ") + updated + "    " + stream
     end
 
     private def update_legend(p : Position)
@@ -170,15 +181,15 @@ module MinknowTui
       digits = p.channels.to_s.size
       missing = (p.channels.to_i - p.pore_states.size).to_s.rjust(digits)
       hint = if @geometry.map && @show_wells
-               "· no state for well. v: channel map."
+               "· No state for well    v Channel map"
              elsif @geometry.map
-               ". not received: #{missing}. v: well map."
+               ". Not received: #{missing}    v Well map"
              else
-               ". not received: #{missing}. Grid is channel order."
+               ". Not received: #{missing}    Channel order"
              end
       width = legend.content_width
       legend.content = String.build do |io|
-        io << "Channel counts; " << hint
+        io << "{bold}Channel counts{/bold}    " << hint
         used = 0
         legend_states(p).each do |name|
           label = MinknowTui.text(p.state_styles[name]?.try(&.label) || name).gsub(/[{}]/, "")

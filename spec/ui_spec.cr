@@ -56,7 +56,7 @@ describe "minknow-tui headless UI" do
       window.repaint
       lines = window.dump.to_s.lines
       n50_row = lines.index(&.includes?("N50 basecalled")) || fail "Missing N50"
-      lines[n50_row + 1].should match(/N50 estimated +13\.10 kb/)
+      lines[n50_row + 1].should match(/N50 estimated: +13\.10 kb/)
     end
   end
 
@@ -191,6 +191,36 @@ describe "minknow-tui headless UI" do
     end
   end
 
+  it "keeps instrument identifiers and stream messages literal in tab summaries" do
+    with_ui(80, 24) do |store, _, interface, window|
+      position = store.positions["X1"]
+      position.device = "{bold}機器{/bold}"
+      position.error = "{red-fg}check device{/red-fg}"
+      window.press('4')
+      interface.refresh
+      window.repaint
+      text = window.dump.to_s
+      text.should contain(position.device)
+      text.should contain(position.error)
+      text.should match(/Channels: +512/)
+
+      window.press('5')
+      position.update_channel(1, MinknowTui::ChannelState.new("pore", 1_u32))
+      position.capabilities["channels"] = "{bold}status{/bold}"
+      interface.refresh
+      window.repaint
+      before = interface.pores.info.dump.to_s
+      before.should contain("{bold}status{/bold}")
+      before.should contain("Well: 1")
+      position.update_channel(1, MinknowTui::ChannelState.new("{bold}custom{/bold}", 1_u32))
+      interface.refresh
+      window.repaint
+      after = interface.pores.info.dump.to_s
+      after.should contain("{bold}custom{/bold}")
+      after.index("Well: 1").should eq(before.index("Well: 1"))
+    end
+  end
+
   [{120, 36}, {80, 24}].each do |size|
     it "previews run history without changing selection until Enter at #{size}" do
       with_ui(size[0], size[1]) do |store, _, interface, window|
@@ -281,7 +311,7 @@ describe "minknow-tui headless UI" do
       grid = interface.pores.grid
       row = grid.atop
       x = grid.aleft + 5
-      interface.pores.info.content.should contain("Physical wells | map well 3")
+      interface.pores.info.strip_tags(interface.pores.info.content).should match(/Physical wells +Map well: 3/)
       window.cell_rows[row][x].char.should eq('P')
       window.cell_rows[row][x + 3].char.should eq('·')
 
@@ -289,15 +319,15 @@ describe "minknow-tui headless UI" do
       interface.refresh
       window.repaint
       interface.pores.selected_channel.should eq(33)
-      interface.pores.info.content.should contain("Physical wells | map well 2")
+      interface.pores.info.strip_tags(interface.pores.info.content).should match(/Physical wells +Map well: 2/)
       window.cell_rows[row][x].char.should eq('·')
       window.cell_rows[row][x + 3].char.should eq('S')
       window.cell_rows[row][x + 32].char.should eq(' ')
 
       window.click(x + 2, row)
-      interface.pores.info.content.should contain("Physical wells | map well 1")
+      interface.pores.info.strip_tags(interface.pores.info.content).should match(/Physical wells +Map well: 1/)
       window.click(x + 32, row)
-      interface.pores.info.content.should contain("Physical wells | map well 1")
+      interface.pores.info.strip_tags(interface.pores.info.content).should match(/Physical wells +Map well: 1/)
       position.update_channel(33, MinknowTui::ChannelState.new("unavailable", 0_u32))
       interface.refresh
       window.repaint
@@ -655,7 +685,7 @@ describe "minknow-tui headless UI" do
         interface.refresh
         window.repaint
         window.dump.to_s.should contain("LIVE X1")
-        window.dump.to_s.should contain("Channel 1/512")
+        window.dump.to_s.should contain("Channel: 1/512")
         window.dump.to_s.should contain("Physical channels")
         window.press(Tput::Key::Left)
         interface.pores.selected_channel.should eq(2)
@@ -769,7 +799,7 @@ describe "minknow-tui headless UI" do
         window.repaint
         store.tab.should eq(2)
         window.dump.to_s.should contain("Read length")
-        window.dump.to_s.should match(/N50 basecalled +12\.40 kb +N50 estimated +13\.10 kb/)
+        window.dump.to_s.should match(/N50 basecalled: +12\.40 kb +N50 estimated: +13\.10 kb/)
         window.press('h')
         window.repaint
         window.dump.to_s.should contain("Full range")
@@ -787,11 +817,12 @@ describe "minknow-tui headless UI" do
         window.press('4')
         window.press('v')
         window.repaint
-        window.dump.to_s.should contain("Bias voltage")
+        window.dump.to_s.should match(/Bias voltage: +-?[\d.]+ mV/)
         window.press('6')
         window.repaint
         window.dump.to_s.should contain("Pore activity")
-        window.dump.to_s.should contain("Elapsed: 0–120 min")
+        window.dump.to_s.should match(/Elapsed: +0–120 min +Bucket width: +5 min/)
+        window.dump.to_s.should match(/Unit: +Channel time \(%\)/)
         chart = interface.activity_chart
         chart.values.size.should eq(chart.content_width)
         chart.values.first.should eq(chart.values[1])

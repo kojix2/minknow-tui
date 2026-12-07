@@ -1,6 +1,7 @@
 require "crysterm"
 require "./model"
 require "./theme"
+require "./tab_fields"
 require "./pore_map"
 require "./signal_dialog"
 
@@ -250,7 +251,7 @@ module MinknowTui
       @tabs.add_tab "Quality", quality_page
 
       device_page = CW::Box.new(layout: CT::Layout::Dock.new)
-      @device_text = CW::ScrollableText.new(parent: device_page, height: 4, layout_hint: :top, keys: true, vi_keys: true, parse_tags: false)
+      @device_text = CW::ScrollableText.new(parent: device_page, height: 4, layout_hint: :top, keys: true, vi_keys: true, parse_tags: true)
       @temperature_chart = CW::GraphLineChart.new(parent: device_page, title: "Temperature history", type: graph_type, layout_hint: :center)
       @temperature_chart.axis_x.title = "Acquisition seconds"
       @temperature_chart.axis_y.title = "°C"
@@ -263,7 +264,7 @@ module MinknowTui
       @pores = PoreMap.new
       @tabs.add_tab "Pores", @pores
       activity_page = CW::Box.new(layout: CT::Layout::Dock.new)
-      @activity_text = CW::ScrollableText.new(parent: activity_page, height: 4, layout_hint: :top, keys: true, parse_tags: false)
+      @activity_text = CW::ScrollableText.new(parent: activity_page, height: 4, layout_hint: :top, keys: true, parse_tags: true)
       @activity_chart = CW::GraphStackedBar.new(parent: activity_page, layout_hint: :center, bar_width: 1, bar_spacing: 0)
       @tabs.add_tab "Activity", activity_page
       update_graph_visibility
@@ -513,9 +514,9 @@ module MinknowTui
           io << "  {bold}Host overview{/bold}\n"
           io << "  " << CT::Widget.escape_tags(@store.host_description) << "\n\n"
           overview_field(io, "Manager", @store.endpoint)
-          overview_field(io, "Core", @store.version)
+          fields = TabFields.new(@overview, 18, indent: 2)
+          io << fields.pair("Core", @store.version, "Positions", @store.positions.size.to_s) << '\n'
           overview_field(io, "Distribution", @store.distribution)
-          overview_field(io, "Positions", @store.positions.size.to_s)
           overview_field(io, "Connection", @store.connection)
           io << "\n"
           overview_field(io, "Disk (last known)", @store.disk)
@@ -534,15 +535,16 @@ module MinknowTui
         clear_charts
         return
       end
-      update_statistics(position, metrics)
+      update_yield(position, metrics)
+      update_quality(position, metrics)
       update_activity(position, metrics)
       update_charts(metrics)
     end
 
-    private def temperature_text(position : Position, metrics : Metrics) : String
+    private def temperature_field(position : Position, metrics : Metrics) : Tuple(String, String)
       temperature = metrics.temperature || position.live.temperature
       label = metrics.temperature ? metrics.temperature_label : "Current #{position.live.temperature_label}"
-      "#{label}: #{temperature ? "%.1f °C" % temperature : "—"}"
+      {label, temperature ? "%.1f °C" % temperature : "—"}
     end
 
     private def percentage(value : Float64?) : String
@@ -592,19 +594,17 @@ module MinknowTui
             overview_field(io, label, value)
           end
           io << "\n"
-          overview_field(io, "Acquired reads", MinknowTui.number(metrics.reads))
-          overview_field(io, "Estimated yield", MinknowTui.number(metrics.estimated_bases, "b"))
+          fields = TabFields.new(@overview, 18, indent: 2)
+          io << fields.pair("Acquired reads", MinknowTui.number(metrics.reads), "Estimated yield", MinknowTui.number(metrics.estimated_bases, "b")) << '\n'
+          n50 = MinknowTui.number(metrics.estimated_n50, "b")
           if metrics.basecalling_enabled == false
-            overview_field(io, "Basecalling", "Disabled", Theme::MUTED)
+            io << fields.pair("Basecalling", "Disabled", "N50 estimated", n50) << '\n'
           else
-            overview_field(io, "Pass yield", MinknowTui.number(metrics.pass_bases, "b"))
-            overview_field(io, "Fail yield", MinknowTui.number(metrics.fail_bases, "b"))
-            overview_field(io, "N50 basecalled", MinknowTui.number(metrics.n50, "b"))
+            io << fields.pair("Pass yield", MinknowTui.number(metrics.pass_bases, "b"), "Fail yield", MinknowTui.number(metrics.fail_bases, "b")) << '\n'
+            io << fields.pair("N50 basecalled", MinknowTui.number(metrics.n50, "b"), "N50 estimated", n50) << '\n'
           end
-          overview_field(io, "N50 estimated", MinknowTui.number(metrics.estimated_n50, "b"))
-          overview_field(io, "Pore occupancy", percentage(metrics.occupancy))
-          label, _, value = temperature_text(position, metrics).partition(": ")
-          overview_field(io, label, value)
+          sensor, temperature = temperature_field(position, metrics)
+          io << fields.pair("Pore occupancy", percentage(metrics.occupancy), sensor, temperature) << '\n'
           io << "\n"
           overview_field(io, "Kit", present(run.kit))
           overview_field(io, "Basecall model", present(metrics.basecall_model))
@@ -732,46 +732,51 @@ module MinknowTui
       "{#{Theme::MUTED}-fg}#{label.ljust(15)}{/} #{value.rjust(10)}"
     end
 
-    private def update_statistics(position : Position, metrics : Metrics)
-      update_yield(position, metrics)
-      histogram_reads = metrics.histogram.empty? ? "—" : MinknowTui.number(metrics.histogram.sum(&.count))
-      stacked = @quality_mode == 0 && @quality_text.content_width < 56
-      rows = stacked ? 5 : 4
-      @quality_text.height = rows unless @quality_text.height == rows
-      @quality_text.content = String.build do |io|
-        status = case @quality_mode
-                 when 0
-                   io << (qscore_enabled? ? "Read length (1/3)" : "Read length") << "  ·  "
-                   io << CT::Widget.escape_tags(metrics.histogram_unit) << "  ·  " << histogram_reads << " reads\n"
-                   io << metric_field("N50 basecalled", MinknowTui.number(metrics.n50, "b"))
-                   io << (stacked ? "\n" : "    ") << metric_field("N50 estimated", MinknowTui.number(metrics.estimated_n50, "b"))
-                   io << "\nY: read counts  ·  " << (full_histogram? ? "Full range" : "Trim 1% each end")
-                   io << "  ·  Basecalling off" if metrics.basecalling_enabled == false
-                   capability(position, "read_lengths", received: !metrics.histogram.empty?)
-                 when 1
-                   io << "Q score histogram (2/3)  ·  read counts\nModal Q: " << MinknowTui.number(metrics.qscore_modal)
-                   capability(position, "qscore_histogram", received: !metrics.qscore_histogram.empty?)
-                 else
-                   io << "Q score over time (3/3)  ·  approximate median per 60 min\nLatest median Q: "
-                   io << MinknowTui.number(metrics.qscore_medians.points.last?.try(&.[1]))
-                   capability(position, "qscore_time", received: !metrics.qscore_medians.points.empty?)
-                 end
-        io << '\n' << CT::Widget.escape_tags(status) unless status.empty?
+    private def update_quality(position : Position, metrics : Metrics)
+      fields = TabFields.new(@quality_text, 15)
+      case @quality_mode
+      when 0
+        title = qscore_enabled? ? "Read length (1/3)" : "Read length"
+        heading = "{bold}#{title}{/bold}  ·  X: #{CT::Widget.escape_tags(metrics.histogram_unit)}  ·  Y: reads"
+        heading += "  ·  Basecalling off" if metrics.basecalling_enabled == false
+        reads = metrics.histogram.empty? ? "—" : MinknowTui.number(metrics.histogram.sum(&.count))
+        rows = [heading,
+                fields.pair("Read count", reads, "Range", full_histogram? ? "Full range" : "Trim 1% each end"),
+                fields.pair("N50 basecalled", MinknowTui.number(metrics.n50, "b"), "N50 estimated", MinknowTui.number(metrics.estimated_n50, "b"))]
+        fields.show(rows, capability(position, "read_lengths", received: !metrics.histogram.empty?))
+      when 1
+        rows = ["{bold}Q score histogram (2/3){/bold}", fields.pair("Modal Q", MinknowTui.number(metrics.qscore_modal), "Y axis", "Read counts")]
+        fields.show(rows, capability(position, "qscore_histogram", received: !metrics.qscore_histogram.empty?))
+      else
+        median = MinknowTui.number(metrics.qscore_medians.points.last?.try(&.[1]))
+        rows = ["{bold}Q score over time (3/3){/bold}", fields.pair("Latest median Q", median, "Statistic", "60-min approx. median")]
+        fields.show(rows, capability(position, "qscore_time", received: !metrics.qscore_medians.points.empty?))
       end
     end
 
     private def update_device(position : Position, metrics : Metrics)
       key, series = @device_mode == 0 ? {"temperature_history", metrics.temperatures} : {"bias_voltage", metrics.bias_voltages}
-      @device_text.content = "Current device: #{position.device}  #{position.device_type}  #{position.status}\n" +
-                             "Current flow cell: #{present(position.flow_cell)}  #{position.product} (#{position.channels} channels)\n" +
-                             "#{temperature_text(position, metrics)}  #{position.error}\n#{capability(position, key, received: !series.points.empty?)}"
+      fields = TabFields.new(@device_text, 18)
+      rows = [fields.pair("Current device", present(position.device), "Model", present(position.device_type)),
+              fields.pair("Current flow cell", present(position.flow_cell), "Product", present(position.product)),
+              fields.pair("State", present(position.status), "Channels", position.channels.to_s)]
+      sensor, temperature = temperature_field(position, metrics)
+      if @device_mode == 0
+        rows << fields.field(sensor, temperature)
+      else
+        voltage = series.points.last?.try { |point| "%.1f mV" % point[1] } || "—"
+        rows << fields.pair(sensor, temperature, "Bias voltage", voltage)
+      end
+      rows << fields.field("Error", position.error) unless position.error.empty?
+      fields.show(rows, capability(position, key, received: !series.points.empty?))
     end
 
     private def update_activity(position : Position, metrics : Metrics)
       return unless @store.tab == 5
       buckets = metrics.activity_buckets(@activity_detailed, @activity_percent)
+      fields = TabFields.new(@activity_text, 15)
       if buckets.empty?
-        @activity_text.content = "Pore activity: no data yet\n#{capability(position, "duty_time")}"
+        fields.show(["{bold}Pore activity{/bold}  ·  No data yet"], capability(position, "duty_time"))
         @activity_chart.values = [] of Array(Float64)
         @last_activity_signature = nil
         return
@@ -790,10 +795,13 @@ module MinknowTui
         @activity_chart.values = Array.new(columns) { |column| values[column * values.size // columns] }
         @activity_chart.labels = nil
       end
-      unit = @activity_percent ? "State time equivalent (%)" : metrics.sample_rate ? "Channel-seconds" : "State samples"
-      @activity_text.content = "Pore activity: #{@activity_detailed ? "Detailed" : "Grouped"} | #{unit}\n" +
-                               "Elapsed: #{visible.first.start // 60}–#{visible.last.finish // 60} min; #{buckets.last.finish >= 48 * 60 ? 5 : 1} min buckets\n" +
-                               "Pore occupancy: #{percentage(metrics.occupancy)}\n#{capability(position, "duty_time", received: true)}"
+      unit = @activity_percent ? "Channel time (%)" : metrics.sample_rate ? "Channel-seconds" : "State samples"
+      elapsed = "#{visible.first.start // 60}–#{visible.last.finish // 60} min"
+      interval = "#{(visible.first.finish - visible.first.start) // 60} min"
+      rows = ["{bold}Pore activity{/bold}  ·  #{@activity_detailed ? "Detailed" : "Grouped"}",
+              fields.pair("Elapsed", elapsed, "Bucket width", interval),
+              fields.pair("Pore occupancy", percentage(metrics.occupancy), "Unit", unit)]
+      fields.show(rows, capability(position, "duty_time", received: true))
     end
 
     private def activity_names(buckets : Array(DutyBucket), metrics : Metrics) : Array(String)
