@@ -9,19 +9,23 @@ verified.
 
 ## Screenshots
 
-Demo mode at 120×36. The [gallery](https://github.com/kojix2/minknow-tui/blob/screenshots/README.md)
-includes smaller layouts and additional views. To capture the demo at specific
-terminal sizes, pass the output directory followed by column×row pairs:
+Demo mode at 80×24. [See all views and larger layouts in the screenshot gallery.](https://github.com/kojix2/minknow-tui/blob/screenshots/README.md)
 
-```sh
-crystal run tools/capture.cr -- /tmp/minknow-shots 80x24 100x30 160x24 200x60
-```
+| Cumulative output | Read length histogram |
+| :---: | :---: |
+| ![Estimated, passed, and failed yield over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-yield.png) | ![Distribution of read lengths](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-quality.png) |
 
-| Sequencing Overview | Experiments |
-| --- | --- |
-| ![Sequencing Overview](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-sequencing-overview.png) | ![Experiments](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-experiments.png) |
-| Run stats | Channel states |
-| ![Run stats](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-overview.png) | ![Channel states](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/120x36-pores.png) |
+| Q score histogram | Q score over time |
+| :---: | :---: |
+| ![Distribution of read Q scores](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-qscore-histogram.png) | ![Median Q score by acquisition time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-qscore-time.png) |
+
+| Channel states | Channel current trace |
+| :---: | :---: |
+| ![Physical channel map with states and channel counts](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-pores.png) | ![Current waveform for a selected channel](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-current-trace.png) |
+
+| Temperature history | Bias voltage history |
+| :---: | :---: |
+| ![Heatsink temperature over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-device.png) | ![Bias voltage over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-bias.png) |
 
 ## Install and run
 
@@ -173,6 +177,12 @@ The test suite requires the `openssl` command to generate temporary TLS
 certificates. It does not require MinKNOW or hardware. For a focused model
 test, run `crystal spec spec/model_spec.cr`. Additional checks are available
 in `spec/*_spec.sh`; `bash tools/test.sh --profile` reports test profiles.
+
+To capture demo screens, pass an output directory and the sizes in columns and rows.
+
+```sh
+crystal run tools/capture.cr -- /tmp/minknow-shots 80x24 100x30 160x24 200x60
+```
 
 CI runs formatting, lint and tests on Linux and macOS. Tag pushes build and
 publish release archives. Dependencies are pinned in `shard.lock`.
