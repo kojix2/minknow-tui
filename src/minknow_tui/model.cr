@@ -238,12 +238,14 @@ module MinknowTui
     getter runs = {} of String => Run
     getter capabilities = {} of String => String
     getter pore_states = {} of Int32 => ChannelState
+    getter observed_pore_states = Set(String).new
     property pore_updated_at : Time? = nil
     property pore_layout : PoreLayout? = nil
     getter pore_layout_revision = 0_u64
 
     def clear_pore_snapshot
       pore_states.clear
+      observed_pore_states.clear
       @pore_updated_at = nil
     end
 
@@ -259,6 +261,7 @@ module MinknowTui
         return if {value.acquisition_index, value.analysis_index} < {old.acquisition_index, old.analysis_index}
       end
       pore_states[channel] = value
+      observed_pore_states << value.name
     end
 
     def initialize(@name)

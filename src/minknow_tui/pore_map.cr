@@ -92,7 +92,7 @@ module MinknowTui
       super(**options, layout: Crysterm::Layout::Dock.new)
       @info = Crysterm::Widgets::ScrollableText.new(parent: self, height: 2, layout_hint: :top, parse_tags: false)
       @legend = Crysterm::Widgets::ScrollableText.new(parent: self, height: 4, layout_hint: :bottom,
-        keys: true, vi_keys: true, parse_tags: true, wrap_content: true)
+        keys: true, vi_keys: true, parse_tags: true, wrap_content: true, scrollbar_policy: :always_on)
       @grid = Grid.new(parent: self, layout_hint: :center, keys: true, parse_tags: true,
         wrap_content: false, horizontal_scrollbar_policy: :as_needed)
       grid.on(Crysterm::Event::Resize) { refresh(@position); reveal_selection }
@@ -125,7 +125,7 @@ module MinknowTui
       geometry_changed = configure_map(p)
       selected = selected_cell(p)
       update_info(p, selected)
-      signature = {p.name, p.pore_states, p.state_styles, selected, @geometry}.hash
+      signature = {p.name, p.pore_states, p.observed_pore_states, p.state_styles, selected, @geometry, legend.content_width}.hash
       return if signature == @signature
       @signature = signature
       render_grid(p, selected)
@@ -167,19 +167,43 @@ module MinknowTui
     private def update_legend(p : Position)
       counts = Hash(String, Int32).new(0)
       p.pore_states.each_value { |value| counts[value.name] += 1 }
+      digits = p.channels.to_s.size
+      missing = (p.channels.to_i - p.pore_states.size).to_s.rjust(digits)
       hint = if @geometry.map && @show_wells
                "· no state for well. v: channel map."
              elsif @geometry.map
-               ". not received: #{p.channels.to_i - p.pore_states.size}. v: well map."
+               ". not received: #{missing}. v: well map."
              else
-               ". not received: #{p.channels.to_i - p.pore_states.size}. Grid is channel order."
+               ". not received: #{missing}. Grid is channel order."
              end
-      legend.content = "Channel counts; #{hint}\n" +
-                       counts.to_a.sort_by { |(_, count)| -count }.map do |(name, count)|
-                         style = p.state_styles[name]?
-                         label = MinknowTui.text(style.try(&.label) || name).gsub(/[{}]/, "")
-                         "#{state_badge(p, name)} #{label}: #{count}"
-                       end.join("  ")
+      width = legend.content_width
+      legend.content = String.build do |io|
+        io << "Channel counts; " << hint
+        used = 0
+        legend_states(p).each do |name|
+          label = MinknowTui.text(p.state_styles[name]?.try(&.label) || name).gsub(/[{}]/, "")
+          entry_width = Tput::Unicode.str_width(label, legend.full_unicode?) + 4 + digits
+          if used.zero? || used + 2 + entry_width > width
+            io << '\n'
+            used = 0
+          else
+            io << "  "
+            used += 2
+          end
+          io << state_badge(p, name) << ' ' << label << ": " << counts[name].to_s.rjust(digits)
+          used += entry_width
+        end
+      end
+    end
+
+    private def legend_states(p : Position) : Array(String)
+      defaults = Theme::CHANNEL_STATE_ORDER
+      configured = p.state_styles.keys.sort_by! do |name|
+        {p.state_styles[name].order, defaults.index(name) || Int32::MAX, name}
+      end
+      # Reserve slots before the first sample. Undeclared custom states can
+      # still appear mid-run, so append them without moving existing entries.
+      (configured | defaults) | p.observed_pore_states.to_a
     end
 
     private def state_badge(p : Position, name : String?, width = 1) : String

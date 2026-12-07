@@ -13,17 +13,18 @@ module MinknowTui
     ERROR      = "#ef7a78"
 
     # Fallbacks from MinKNOW 25.09 sequencing_channel_states.toml.
-    # Acquisition metadata takes precedence over these defaults.
+    # In legend order when the acquisition supplies no ranking.
     private CHANNEL_APPEARANCES = {
       nil                    => {'.', MUTED},
       "strand"               => {'S', "#00ff00"},
-      "pore"                 => {'P', "#00cc00"},
       "adapter"              => {'A', "#ede797"},
-      "no_pore"              => {'-', "#90c6e7"},
+      "pore"                 => {'P', "#00cc00"},
       "unblocking"           => {'U', "#a53f97"},
       "unavailable"          => {'!', "#54b8b1"},
+      "no_pore"              => {'-', "#90c6e7"},
       "saturated"            => {'!', "#68767e"},
       "multiple"             => {'M', "#f57e20"},
+      "unclassified"         => {'?', MUTED},
       "unknown_negative"     => {'?', "#b5aea7"},
       "unknown_positive"     => {'?', "#0084a9"},
       "zero"                 => {'0', "#4da9c3"},
@@ -32,6 +33,7 @@ module MinknowTui
       "pending_mux_change"   => {'~', MUTED},
       "pending_manual_reset" => {'~', MUTED},
     }
+    CHANNEL_STATE_ORDER = CHANNEL_APPEARANCES.keys.compact
 
     def self.channel_appearance(name : String?) : Tuple(Char, String)
       CHANNEL_APPEARANCES[name]? || {'?', MUTED}

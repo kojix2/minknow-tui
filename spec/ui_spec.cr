@@ -418,6 +418,22 @@ describe "minknow-tui headless UI" do
     end
   end
 
+  it "reserves pore legend entries in the acquisition's global order" do
+    with_ui(80, 24) do |store, _, interface, window|
+      position = store.positions["X1"]
+      position.clear_pore_snapshot
+      position.state_styles = {
+        "strand" => MinknowTui::StateStyle.new("Sequencing", "", "", 3_u32),
+        "custom" => MinknowTui::StateStyle.new("Custom", "", "", 1_u32),
+        "pore"   => MinknowTui::StateStyle.new("Pore available", "", "", 2_u32),
+      }
+      window.press('5')
+      interface.refresh
+      window.repaint
+      interface.pores.legend.dump.to_s.should contain("? Custom:   0  P Pore available:   0  S Sequencing:   0")
+    end
+  end
+
   [{120, 36}, {80, 24}].each do |size|
     it "distinguishes same-sample history, live pores and following at #{size}" do
       with_ui(size[0], size[1]) do |store, demo, interface, window|
@@ -488,12 +504,51 @@ describe "minknow-tui headless UI" do
       end
     end
 
+    it "keeps pore legend entries in place across live updates at #{size}" do
+      with_ui(size[0], size[1]) do |store, _, interface, window|
+        position = store.positions["X1"]
+        position.channels = 3000_u32
+        position.pore_layout = nil
+        position.clear_pore_snapshot
+        position.state_styles.clear
+        window.press('5')
+        interface.refresh
+        window.repaint
+        legend = interface.pores.legend
+        initial = legend.dump.to_s
+        initial.should contain("S strand:    0  A adapter:    0  P pore:    0")
+
+        position.update_channel(1001, MinknowTui::ChannelState.new("rare"))
+        position.update_channel(1002, MinknowTui::ChannelState.new("pore"))
+        position.update_channel(1003, MinknowTui::ChannelState.new("pending_manual_reset"))
+        (1..1000).each { |channel| position.update_channel(channel, MinknowTui::ChannelState.new("strand")) }
+        interface.refresh
+        window.repaint
+        before = legend.dump.to_s
+        before.index("S strand: 1000  A adapter:    0  P pore:    1").should eq(initial.index("S strand:"))
+        legend.strip_tags(legend.content).should end_with("? rare:    1")
+
+        (2..1001).each { |channel| position.update_channel(channel, MinknowTui::ChannelState.new("pore")) }
+        position.update_channel(1004, MinknowTui::ChannelState.new("adapter"))
+        interface.refresh
+        window.repaint
+        after = legend.dump.to_s
+        after.index("S strand:    1  A adapter:    1  P pore: 1001").should eq(initial.index("S strand:"))
+        legend.strip_tags(legend.content).should end_with("? rare:    0")
+
+        position.update_channel(1004, MinknowTui::ChannelState.new("rare"))
+        interface.refresh
+        window.repaint
+        legend.dump.to_s.gsub(/\d/, " ").should eq(after.gsub(/\d/, " "))
+      end
+    end
+
     it "renders pore backgrounds with contrasting letters and isolated selection at #{size}" do
       with_ui(size[0], size[1]) do |store, _, interface, window|
         position = store.positions["X1"]
         position.channels = 12_u32
         position.pore_layout = nil
-        position.pore_states.clear
+        position.clear_pore_snapshot
         position.state_styles.clear
         samples = [
           {"strand", 'S', "123456", 0x123456, 0xffffff},

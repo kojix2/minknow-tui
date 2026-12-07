@@ -147,6 +147,11 @@ or white letters, also shown in its legend. If metadata is missing, colors fall
 back to MinKNOW 25.09 sequencing defaults. Dots mark channels with no received
 state. Terminals without true color use the nearest supported colors.
 
+The Pores legend lists the acquisition's configured states in MinKNOW display
+order, followed by the remaining standard states. Entries show a fixed-width
+count even before their first observation. Unrecognized states get a slot at the end
+when first seen and keep it for the acquisition.
+
 Pores defaults to `Physical channels` when the connected MinKNOW reports a
 recognized MinION/GridION, Flongle, or PromethION layout. Each channel stays in
 place when its selected well changes. Physical gaps are preserved and narrow
