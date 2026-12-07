@@ -236,7 +236,7 @@ module MinknowTui
       response = client.local_authentication_token_path(MA::Manager::LocalAuthenticationTokenPathRequest.new, context)
       return unless @root.active? && File.file?(response.path)
       payload = JSON.parse(File.read(response.path)).as_h?
-      token = payload.try { |object| object["token"]?.try(&.as_s?) }
+      token = payload.try(&.["token"]?.try(&.as_s?))
       @local_auth_token = token if token && !token.empty?
     rescue GRPC::StatusError
       # Guest access and explicit client certificates can still work.
@@ -444,26 +444,8 @@ module MinknowTui
         port = raw.rpc_ports.try(&.secure_grpc_web).try(&.to_i)
       end
       port = nil if port == 0
-      if old = @positions[raw.name]?
-        if old[0].port != port
-          if @store.position_id == raw.name
-            @store.close_trace
-            @details.stop
-          end
-          @logs.stop if @selected_position == raw.name
-          old[1].stop
-          old[2].close
-          @positions.delete(raw.name)
-          p.capabilities.clear
-          p.current_run = nil
-          p.current_acquisition = nil
-          p.runs.clear
-          p.live = Metrics.new
-          p.clear_pore_snapshot
-          p.reset_pore_layout
-          p.connected = false
-          @store.reset_detail if @store.position_id == raw.name
-        end
+      if (old = @positions[raw.name]?) && p.port != port
+        reset_position_connection(p, old[1], old[2])
       end
       p.port = port
       return if !port || @positions.has_key?(raw.name)
@@ -474,6 +456,27 @@ module MinknowTui
       # A new channel needs new subscriptions even if the selection is unchanged.
       @selected_position = nil if @store.log_position_id == raw.name
       @selection_generation = UInt64::MAX if @store.position_id == raw.name
+    end
+
+    private def reset_position_connection(position : Position, scope : Scope, channel : GRPC::Channel)
+      name = position.name
+      if @store.position_id == name
+        @store.close_trace
+        @details.stop
+      end
+      @logs.stop if @selected_position == name
+      scope.stop
+      channel.close
+      @positions.delete(name)
+      position.capabilities.clear
+      position.current_run = nil
+      position.current_acquisition = nil
+      position.runs.clear
+      position.live = Metrics.new
+      position.clear_pore_snapshot
+      position.reset_pore_layout
+      position.connected = false
+      @store.reset_detail if @store.position_id == name
     end
 
     private def remove_position(id : String)

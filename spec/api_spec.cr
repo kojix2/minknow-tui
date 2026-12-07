@@ -167,14 +167,14 @@ describe MinknowTui::ConnectionConfig do
 
         remote = TestCAConfig.new(host: "minion.example")
         remote.ca_paths = [file.path]
-        remote.with_tls_context { |context| context.try(&.verify_mode) }.should eq(OpenSSL::SSL::VerifyMode::PEER)
+        remote.with_tls_context(&.try(&.verify_mode)).should eq(OpenSSL::SSL::VerifyMode::PEER)
         remote.tls_ca_source.should eq("system trust store")
       end
 
       with_ca_environment(auto_detect: "false") do
         local = TestCAConfig.new(host: "localhost")
         local.ca_paths = [file.path]
-        local.with_tls_context { |context| context.try(&.verify_mode) }.should eq(OpenSSL::SSL::VerifyMode::PEER)
+        local.with_tls_context(&.try(&.verify_mode)).should eq(OpenSSL::SSL::VerifyMode::PEER)
       end
     end
   end
