@@ -21,6 +21,45 @@ private def with_ui(width, height, iterm2 = false, &)
 end
 
 describe "minknow-tui headless UI" do
+  it "aligns yield fields and stacks them when the pane narrows" do
+    with_ui(120, 36) do |store, demo, interface, window|
+      window.press('2')
+      window.repaint
+      screen = window.dump.to_s
+      screen.should match(/Pass yield +8\.20 Gb +Pass basecalls +1\.05 M/)
+      screen.should match(/Estimated yield +9\.30 Gb +Acquired reads +1\.10 M/)
+      tabs = interface.tabs
+      window.cell_rows[tabs.atop + 1].chars[tabs.aleft, tabs.awidth].all?(' ').should be_true
+
+      position = store.positions["X1"]
+      position.capabilities["detail.yield"] = "{bold}API issue{/bold}"
+      interface.refresh
+      window.repaint
+      window.dump.to_s.should contain("{bold}API issue{/bold}")
+      window.dump.to_s.lines.index(&.includes?("Yield (bases)")).should eq(screen.lines.index(&.includes?("Yield (bases)")))
+
+      window.unpin_width
+      window.unpin_height
+      window.emit(Crysterm::Event::DeviceResize, Crysterm::Size.new(50, 36))
+      window.repaint
+      demo.update
+      interface.refresh
+      window.repaint
+      lines = window.dump.to_s.lines
+      pass_row = lines.index(&.includes?("Pass yield")) || fail "Missing pass yield"
+      lines[pass_row + 1].should match(/Pass basecalls +1\.05 M/)
+      lines.any?(&.includes?("Acquired reads")).should be_true
+      lines.any?(&.includes?("Yield (bases)")).should be_true
+      window.press('3')
+      demo.update
+      interface.refresh
+      window.repaint
+      lines = window.dump.to_s.lines
+      n50_row = lines.index(&.includes?("N50 basecalled")) || fail "Missing N50"
+      lines[n50_row + 1].should match(/N50 estimated +13\.10 kb/)
+    end
+  end
+
   it "fits Positions to a few devices and gives the remaining sidebar to run history" do
     with_ui(120, 36) do |store, _, interface, window|
       positions = interface.positions_view
@@ -515,6 +554,7 @@ describe "minknow-tui headless UI" do
         interface.refresh
         window.repaint
         legend = interface.pores.legend
+        (legend.atop + legend.aheight).should be <= (interface.tabs.atop + interface.tabs.aheight)
         initial = legend.dump.to_s
         initial.should contain("S strand:    0  A adapter:    0  P pore:    0")
 
@@ -717,12 +757,19 @@ describe "minknow-tui headless UI" do
         interface.compact?.should eq(size[0] < 100)
         window.dump.to_s.should contain("LIVE X1")
         window.dump.to_s.should contain("Pass yield:")
+        window.press('2')
+        window.repaint
+        if size[1] <= 24
+          window.dump.to_s.should contain("■ Pass yield")
+          window.dump.to_s.should_not contain("Yield (bases)")
+        end
         window.press('3')
         demo.update
         interface.refresh
         window.repaint
         store.tab.should eq(2)
         window.dump.to_s.should contain("Read length")
+        window.dump.to_s.should match(/N50 basecalled +12\.40 kb +N50 estimated +13\.10 kb/)
         window.press('h')
         window.repaint
         window.dump.to_s.should contain("Full range")
@@ -745,8 +792,10 @@ describe "minknow-tui headless UI" do
         window.repaint
         window.dump.to_s.should contain("Pore activity")
         window.dump.to_s.should contain("Elapsed: 0–120 min")
-        interface.activity_chart.values.should_not be_empty
-        interface.activity_chart.values.last.sum.should be_close(100.0, 0.001)
+        chart = interface.activity_chart
+        chart.values.size.should eq(chart.content_width)
+        chart.values.first.should eq(chart.values[1])
+        chart.values.last.sum.should be_close(100.0, 0.001)
         window.press('d')
         window.repaint
         window.dump.to_s.should contain("Detailed")

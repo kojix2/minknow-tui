@@ -224,14 +224,14 @@ module MinknowTui
       @sidebar.add_widget @positions_view
       @sidebar.add_widget @runs_view
       @sidebar.set_stretch_factor(1, 1)
-      @tabs = CW::TabWidget.new(width: "100%", height: "100%", parse_tags: false)
+      @tabs = CW::TabWidget.new(width: "100%", height: "100%", tab_height: 2, parse_tags: false)
       @overview = CW::ScrollableText.new(keys: true, vi_keys: true, parse_tags: true)
       @tabs.add_tab "Overview", @overview
 
       # Keep iTerm2 plots in the cell buffer so image layers cannot outlive a view.
       graph_type = CW::Media::Type::Glyph if @window.tput.emulator.iterm2? && CT::Config.media_backend.auto?
       yield_page = CW::Box.new(layout: CT::Layout::Dock.new)
-      @yield_text = CW::ScrollableText.new(parent: yield_page, height: 4, layout_hint: :top, keys: true, parse_tags: false)
+      @yield_text = CW::ScrollableText.new(parent: yield_page, height: 4, layout_hint: :top, keys: true, parse_tags: true)
       @yield_chart = CW::GraphLineChart.new(parent: yield_page, title: "Yield (bases)", type: graph_type, layout_hint: :center)
       @yield_chart.axis_x.title = "Acquisition seconds"
       @yield_chart.axis_y.title = "bp"
@@ -240,7 +240,7 @@ module MinknowTui
       @tabs.add_tab "Yield", yield_page
 
       quality_page = CW::Box.new(layout: CT::Layout::Dock.new)
-      @quality_text = CW::ScrollableText.new(parent: quality_page, height: 4, layout_hint: :top, keys: true, parse_tags: false)
+      @quality_text = CW::ScrollableText.new(parent: quality_page, height: 4, layout_hint: :top, keys: true, parse_tags: true)
       @histogram = CW::GraphBar.new(parent: quality_page, layout_hint: :center, bar_width: 4, bar_spacing: 1, colors: [Theme::GREEN])
       @qscore_histogram = CW::GraphBar.new(parent: quality_page, layout_hint: :center, bar_width: 3, bar_spacing: 1, colors: [Theme::TURQUOISE])
       @qscore_chart = CW::GraphLineChart.new(parent: quality_page, title: "Q score over time", type: graph_type, layout_hint: :center)
@@ -260,7 +260,7 @@ module MinknowTui
       @bias_chart.axis_y.title = "mV"
       @bias_chart.axis_x.label_format = "%.0f"
       @tabs.add_tab "Device", device_page
-      @pores = PoreMap.new(width: "100%", height: "100%")
+      @pores = PoreMap.new
       @tabs.add_tab "Pores", @pores
       activity_page = CW::Box.new(layout: CT::Layout::Dock.new)
       @activity_text = CW::ScrollableText.new(parent: activity_page, height: 4, layout_hint: :top, keys: true, parse_tags: false)
@@ -306,6 +306,8 @@ module MinknowTui
     def adapt
       was_compact = @compact
       @compact = @window.awidth < 100 || @window.aheight < 30
+      @yield_chart.show_legend = @window.aheight > 24
+      @yield_chart.title = @yield_chart.show_legend? ? "Yield (bases)" : ""
       compact? ? @sidebar.hide : @sidebar.show
       @events_view.height = compact? ? 5 : 7
       @outer.sizes = [Math.max(@window.aheight - (compact? ? 8 : 10), 1), compact? ? 5 : 7]
@@ -701,23 +703,61 @@ module MinknowTui
       end
     end
 
+    private def update_yield(position : Position, metrics : Metrics)
+      # Each field has a 15-cell label, a space and a 10-cell value.
+      inline_legend = !@yield_chart.show_legend?
+      paired = @yield_text.content_width >= (inline_legend ? 58 : 56)
+      separator = paired ? "    " : "\n"
+      status = capability(position, "yield", received: !metrics.estimated.points.empty?)
+      # Keep room for API status so its arrival doesn't move the chart.
+      rows = Math.min(paired ? 5 : 8, Math.max(4, (@tabs.aheight - @tabs.tab_height) // 2))
+      @yield_text.height = rows unless @yield_text.height == rows
+      @yield_text.content = String.build do |io|
+        {
+          {"Pass yield", metrics.pass_bases, "Pass basecalls", metrics.pass_calls, Theme::GREEN},
+          {"Fail yield", metrics.fail_bases, "Fail basecalls", metrics.fail_calls, Theme::ERROR},
+          {"Estimated yield", metrics.estimated_bases, "Acquired reads", metrics.reads, Theme::TURQUOISE},
+        }.each do |yield_label, bases, reads_label, reads, color|
+          io << "{#{color}-fg}■{/} " if inline_legend
+          io << metric_field(yield_label, MinknowTui.number(bases, "b")) << separator
+          io << metric_field(reads_label, MinknowTui.number(reads)) << '\n'
+        end
+        io << "{#{Theme::MUTED}-fg}#{"Basecaller".ljust(15)}{/} "
+        io << (metrics.basecalling_enabled == false ? "Disabled" : "#{percentage(metrics.processed)} processed / skipped")
+        io << '\n' << CT::Widget.escape_tags(status) unless status.empty?
+      end
+    end
+
+    private def metric_field(label : String, value : String)
+      "{#{Theme::MUTED}-fg}#{label.ljust(15)}{/} #{value.rjust(10)}"
+    end
+
     private def update_statistics(position : Position, metrics : Metrics)
+      update_yield(position, metrics)
       histogram_reads = metrics.histogram.empty? ? "—" : MinknowTui.number(metrics.histogram.sum(&.count))
-      @yield_text.content = "Pass: #{MinknowTui.number(metrics.pass_bases, "b")}  Fail: #{MinknowTui.number(metrics.fail_bases, "b")}  Estimated: #{MinknowTui.number(metrics.estimated_bases, "b")}\n" +
-                            "Acquired reads: #{MinknowTui.number(metrics.reads)}    Basecalls pass / fail: #{MinknowTui.number(metrics.pass_calls)} / #{MinknowTui.number(metrics.fail_calls)}\n" +
-                            "Basecaller processed / skipped: #{metrics.basecalling_enabled == false ? "Disabled" : percentage(metrics.processed)}\n#{capability(position, "yield", received: !metrics.estimated.points.empty?)}"
-      @quality_text.content = case @quality_mode
-                              when 0
-                                title = qscore_enabled? ? "Read length (1/3)" : "Read length"
-                                "#{title}  ·  #{metrics.histogram_unit}  ·  #{histogram_reads} reads\n" +
-                                  "N50 basecalled: #{MinknowTui.number(metrics.n50, "b")}  Estimated: #{MinknowTui.number(metrics.estimated_n50, "b")}\n" +
-                                  "Y: read counts  ·  #{full_histogram? ? "Full range" : "Trim 1% each end"}#{metrics.basecalling_enabled == false ? "  ·  Basecalling off" : ""}\n#{capability(position, "read_lengths", received: !metrics.histogram.empty?)}"
-                              when 1
-                                "Q score histogram (2/3)  ·  read counts\nModal Q: #{MinknowTui.number(metrics.qscore_modal)}\n#{capability(position, "qscore_histogram", received: !metrics.qscore_histogram.empty?)}"
-                              else
-                                "Q score over time (3/3)  ·  approximate median per 60 min\n" +
-                                  "Latest median Q: #{MinknowTui.number(metrics.qscore_medians.points.last?.try(&.[1]))}\n#{capability(position, "qscore_time", received: !metrics.qscore_medians.points.empty?)}"
-                              end
+      stacked = @quality_mode == 0 && @quality_text.content_width < 56
+      rows = stacked ? 5 : 4
+      @quality_text.height = rows unless @quality_text.height == rows
+      @quality_text.content = String.build do |io|
+        status = case @quality_mode
+                 when 0
+                   io << (qscore_enabled? ? "Read length (1/3)" : "Read length") << "  ·  "
+                   io << CT::Widget.escape_tags(metrics.histogram_unit) << "  ·  " << histogram_reads << " reads\n"
+                   io << metric_field("N50 basecalled", MinknowTui.number(metrics.n50, "b"))
+                   io << (stacked ? "\n" : "    ") << metric_field("N50 estimated", MinknowTui.number(metrics.estimated_n50, "b"))
+                   io << "\nY: read counts  ·  " << (full_histogram? ? "Full range" : "Trim 1% each end")
+                   io << "  ·  Basecalling off" if metrics.basecalling_enabled == false
+                   capability(position, "read_lengths", received: !metrics.histogram.empty?)
+                 when 1
+                   io << "Q score histogram (2/3)  ·  read counts\nModal Q: " << MinknowTui.number(metrics.qscore_modal)
+                   capability(position, "qscore_histogram", received: !metrics.qscore_histogram.empty?)
+                 else
+                   io << "Q score over time (3/3)  ·  approximate median per 60 min\nLatest median Q: "
+                   io << MinknowTui.number(metrics.qscore_medians.points.last?.try(&.[1]))
+                   capability(position, "qscore_time", received: !metrics.qscore_medians.points.empty?)
+                 end
+        io << '\n' << CT::Widget.escape_tags(status) unless status.empty?
+      end
     end
 
     private def update_device(position : Position, metrics : Metrics)
@@ -736,18 +776,21 @@ module MinknowTui
         @last_activity_signature = nil
         return
       end
-      signature = {metrics.duty_buckets, metrics.state_styles, metrics.sample_rate, @activity_detailed, @activity_percent, @window.awidth}.hash
+      columns = Math.max(1, @activity_chart.content_width)
+      visible = buckets.last(columns)
+      signature = {metrics.duty_buckets, metrics.state_styles, metrics.sample_rate, @activity_detailed, @activity_percent, columns}.hash
       if signature != @last_activity_signature
         @last_activity_signature = signature
         names = activity_names(buckets, metrics)
         @activity_chart.segment_labels = names.map { |name| @activity_detailed ? metrics.state_styles[name]?.try(&.label) || name : name }
         @activity_chart.colors = names.map { |name| activity_color(name, metrics) }
         @activity_chart.maximum = @activity_percent ? 100.0 : nil
-        @activity_chart.values = buckets.map { |bucket| names.map { |name| bucket.states[name]? || 0.0 } }
+        values = visible.map { |bucket| names.map { |name| bucket.states[name]? || 0.0 } }
+        # Give equal-duration buckets equal shares of the plot, rounded to cells.
+        @activity_chart.values = Array.new(columns) { |column| values[column * values.size // columns] }
         @activity_chart.labels = nil
       end
       unit = @activity_percent ? "State time equivalent (%)" : metrics.sample_rate ? "Channel-seconds" : "State samples"
-      visible = buckets.last(Math.max(1, @activity_chart.awidth))
       @activity_text.content = "Pore activity: #{@activity_detailed ? "Detailed" : "Grouped"} | #{unit}\n" +
                                "Elapsed: #{visible.first.start // 60}–#{visible.last.finish // 60} min; #{buckets.last.finish >= 48 * 60 ? 5 : 1} min buckets\n" +
                                "Pore occupancy: #{percentage(metrics.occupancy)}\n#{capability(position, "duty_time", received: true)}"
