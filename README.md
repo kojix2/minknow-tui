@@ -2,7 +2,7 @@
 
 Generated with `tools/capture.cr`; all data is simulated.
 
-Source: [30d9d014b6a0a97f12a88c9d7d4f0d64dc1a424e](https://github.com/kojix2/minknow-tui/commit/30d9d014b6a0a97f12a88c9d7d4f0d64dc1a424e)
+Source: [17dd79a572355d829eab134ee0bbd1c92031457e](https://github.com/kojix2/minknow-tui/commit/17dd79a572355d829eab134ee0bbd1c92031457e)
 
 Embed a screenshot in the main README with:
 
@@ -56,6 +56,14 @@ Embed a screenshot in the main README with:
 
 ![Events Scrolled](120x36-events-scrolled.png)
 
+### Experiment Runs
+
+![Experiment Runs](120x36-experiment-runs.png)
+
+### Experiments
+
+![Experiments](120x36-experiments.png)
+
 ### Filtered
 
 ![Filtered](120x36-filtered.png)
@@ -108,6 +116,10 @@ Embed a screenshot in the main README with:
 
 ![Quality](120x36-quality.png)
 
+### Quick View Pages
+
+![Quick View Pages](120x36-quick-view-pages.png)
+
 ### Return 1
 
 ![Return 1](120x36-return-1.png)
@@ -131,6 +143,10 @@ Embed a screenshot in the main README with:
 ### Runs
 
 ![Runs](120x36-runs.png)
+
+### Sequencing Overview
+
+![Sequencing Overview](120x36-sequencing-overview.png)
 
 ### Yield
 
@@ -181,6 +197,14 @@ Embed a screenshot in the main README with:
 ### Events Scrolled
 
 ![Events Scrolled](80x24-events-scrolled.png)
+
+### Experiment Runs
+
+![Experiment Runs](80x24-experiment-runs.png)
+
+### Experiments
+
+![Experiments](80x24-experiments.png)
 
 ### Filtered
 
@@ -234,6 +258,10 @@ Embed a screenshot in the main README with:
 
 ![Quality](80x24-quality.png)
 
+### Quick View Pages
+
+![Quick View Pages](80x24-quick-view-pages.png)
+
 ### Return 1
 
 ![Return 1](80x24-return-1.png)
@@ -257,6 +285,10 @@ Embed a screenshot in the main README with:
 ### Runs
 
 ![Runs](80x24-runs.png)
+
+### Sequencing Overview
+
+![Sequencing Overview](80x24-sequencing-overview.png)
 
 ### Yield
 
