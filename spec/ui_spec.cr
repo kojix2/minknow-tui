@@ -91,7 +91,7 @@ describe "minknow-tui headless UI" do
 
   it "preserves a long output path when the open Details dialog is resized" do
     with_ui(120, 36) do |store, _, interface, window|
-      run = store.run.not_nil!
+      run = store.run || fail "Expected a demo run"
       run.sample = "{bold}sample{/bold}"
       run.output = "/data/" + "測定-output/" * 20
       window.press('i')
@@ -115,7 +115,7 @@ describe "minknow-tui headless UI" do
 
   it "renders literal markup in overview values and indents wrapped sample names" do
     with_ui(120, 36) do |store, _, interface, window|
-      run = store.run.not_nil!
+      run = store.run || fail "Expected a demo run"
       run.sample = "{red-bg}sample{/red-bg}"
       interface.refresh
       window.repaint
@@ -124,7 +124,7 @@ describe "minknow-tui headless UI" do
       interface.refresh
       window.repaint
       lines = interface.overview.strip_tags(interface.overview.content).lines
-      sample_row = lines.index { |line| line.starts_with?("  Sample:") }.not_nil!
+      sample_row = lines.index(&.starts_with?("  Sample:")) || fail "Expected a Sample field"
       lines[sample_row + 1].should start_with(" " * 21)
       lines[sample_row + 1].should contain("長")
       lines.each do |line|
@@ -168,7 +168,7 @@ describe "minknow-tui headless UI" do
           window.repaint
           view = interface.runs_view
           text = window.dump(view.aleft, view.aleft + view.awidth, view.atop, view.atop + view.aheight).to_s
-          text.lines.find { |line| line.includes?("11/18 21:08") }.to_s.should contain("Done")
+          text.lines.find(&.includes?("11/18 21:08")).to_s.should contain("Done")
           view.rows.size.should eq(position.history.size + 1)
           interface.runs_view.focus
           window.press(Tput::Key::Down)

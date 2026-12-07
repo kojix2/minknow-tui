@@ -636,17 +636,21 @@ module MinknowTui
         acquisition_details(dialog, @store.detail) if !pores && @store.acquisition_id
         device_details(dialog, p) unless pores
       end
+      connection_details(dialog, p)
+      track dialog
+    end
+
+    private def connection_details(dialog : DetailsDialog, position : Position?)
       dialog.section("Connection")
       dialog.field("Manager", @store.endpoint)
       dialog.field("Connection", @store.connection)
       dialog.field("Core", @store.version)
       dialog.field("Distribution", @store.distribution)
-      if p
-        dialog.field("Position endpoint", @store.endpoint.sub(/:\d+$/, "") + ":" + (p.port.try(&.to_s) || "unavailable"))
-        api_details(dialog, "Position APIs", p.capabilities)
+      if position
+        dialog.field("Position endpoint", @store.endpoint.sub(/:\d+$/, "") + ":" + (position.port.try(&.to_s) || "unavailable"))
+        api_details(dialog, "Position APIs", position.capabilities)
       end
       api_details(dialog, "Host APIs", @store.capabilities)
-      track dialog
     end
 
     private def device_details(dialog : DetailsDialog, p : Position)
@@ -663,7 +667,7 @@ module MinknowTui
     private def api_details(dialog : DetailsDialog, title : String, capabilities : Hash(String, String))
       return if capabilities.empty?
       dialog.section(title)
-      capabilities.keys.sort.each do |key|
+      capabilities.keys.sort!.each do |key|
         status = capabilities[key]
         color = case status
                 when "Authentication required", .starts_with?("TLS error"), .starts_with?("Invalid MINKNOW_TRUSTED_CA") then Theme::ERROR
