@@ -102,14 +102,11 @@ fi
 "$binary" --version
 "$binary" --help
 CRYSTERM_DUMP="$work/demo.dump" TERM=xterm-256color "$binary" --demo
-# The selected-run header shows run context rather than the application title.
-for expected in 'LIVE X1' 'Pass yield:'; do
-  if ! grep -Fq "$expected" "$work/demo.dump"; then
-    echo "Demo startup check failed: missing '$expected'" >&2
-    cat "$work/demo.dump" >&2
-    exit 1
-  fi
-done
+# The UI specs cover screen contents. Packaging checks that demo startup renders a frame.
+if [[ ! -s "$work/demo.dump" ]]; then
+  echo 'Demo startup check failed: no screen dump was written.' >&2
+  exit 1
+fi
 if [[ "$mode" == check ]]; then
   timing 'Linkage and startup checks'
   echo 'Checks and non-release application build passed.'

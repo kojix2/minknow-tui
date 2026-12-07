@@ -50,7 +50,7 @@ case "$1" in
 set -euo pipefail
 case "$1" in
   --version|--help) echo 'mock application' ;;
-  --demo) printf 'LIVE X1\nPass yield:\n' > "$CRYSTERM_DUMP" ;;
+  --demo) printf '%s' "${TEST_DEMO_FRAME-rendered frame}" > "$CRYSTERM_DUMP" ;;
   *) exit 1 ;;
 esac
 BINARY
@@ -76,6 +76,12 @@ if TEST_SPEC_FAIL=1 bash .github/scripts/build.sh check > "$test_work/fail.log";
   echo 'Failed specs must fail check mode' >&2; exit 1
 fi
 ! grep -q '^build ' "$TEST_RECORD/compiler"
+
+# An empty frame blocks packaging even if demo exits successfully.
+if TEST_DEMO_FRAME='' bash .github/scripts/build.sh release > "$test_work/demo.log" 2>&1; then
+  echo 'An empty demo dump must fail release mode' >&2; exit 1
+fi
+test ! -e dist/minknow-tui-linux-x86_64.tar.gz
 
 # Release mode must not invoke specs, formatting or shell checks.
 : > "$TEST_RECORD/compiler"
