@@ -107,8 +107,9 @@ Read-length trimming does not change N50.
 Press `r` to browse runs. Enter selects a run; Esc closes the browser without
 changing the selection. `Tab` switches between the list and its details. Live
 selection follows acquisition changes, while a manually selected historical
-acquisition stays selected. Press `r`, then Enter on the current run to follow
-it again. Channel states is available for the current acquisition of the current run.
+acquisition stays selected. Press `r`, then Home and Enter to choose
+`Follow current run`. Channel states is available for the current acquisition
+of the current run.
 
 Pores uses acquisition metadata for state names and colors, falling back to
 MinKNOW 25.09 sequencing defaults. Its legend lists configured states in display

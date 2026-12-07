@@ -229,6 +229,15 @@ module MinknowTui
   end
 
   class UI
+    private class SidebarTable < CW::ListTable
+      def handle_key_press(event)
+        # Escape and g belong to Quick view, rather than the table's
+        # cancel/activate and jump-to-first-row bindings.
+        return if event.key == Tput::Key::Escape || event.char == 'g'
+        super
+      end
+    end
+
     getter window : CT::Window
     getter positions_view : CW::ListTable
     getter runs_view : CW::ListTable
@@ -300,10 +309,10 @@ module MinknowTui
       @screens.add_widget(@outer)
       @body = CW::Splitter.new(orientation: :horizontal)
       @sidebar = CW::Splitter.new(orientation: :vertical)
-      @positions_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
+      @positions_view = SidebarTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
       @positions_view.label = "Positions"
       @positions_view.search = false
-      @runs_view = CW::ListTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
+      @runs_view = SidebarTable.new(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false, column_spacing: 0)
       @runs_view.label = "Runs — API history"
       @runs_view.search = false
       @sidebar.add_widget @positions_view
@@ -397,12 +406,10 @@ module MinknowTui
       span = Math.max(0, @window.awidth - 1)
       side = (span.to_i64 * weights.first // weights.sum).to_i
       minimum_side = "Position State".size + 3 # frame and trailing table cell
-      was_compact = compact?
+      sidebar_focused = @window.focused.in?(@positions_view, @runs_view)
       @compact = side < minimum_side || span - side < METRIC_PAIR_WIDTH
       compact? ? @sidebar.hide : @sidebar.show
-      if quick? && compact? && !was_compact && !@dialog
-        focus_page
-      end
+      focus_page if quick? && compact? && sidebar_focused && !@dialog
       @dialog.as?(Picker).try(&.fit_preview)
     end
 
@@ -1143,15 +1150,25 @@ module MinknowTui
 
     private def track(dialog : CT::Widget::Dialog)
       previous_focus = @window.focused
+      previous_page = @page
       @dialog = dialog
       dialog.on(CT::Event::Finished) do
-        @dialog = nil
-        dialog.destroy
-        previous_focus.try { |widget| widget.focus if widget.visible_in_tree? }
-        focus_page if quick? && @page.channel_states? && dialog.is_a?(Picker)
-        refresh
+        finish_dialog(dialog, previous_focus, previous_page)
       end
       dialog.open
+    end
+
+    private def finish_dialog(dialog, previous_focus, previous_page)
+      @dialog = nil
+      dialog.destroy
+      if previous_focus.try(&.visible_in_tree?) && @page == previous_page
+        previous_focus.try(&.focus)
+      elsif quick?
+        focus_page
+      else
+        @browser.focus
+      end
+      refresh
     end
 
     def pick_position
@@ -1181,7 +1198,8 @@ module MinknowTui
         labels << "#{run.id == @store.run_id ? "› " : "  "}#{row}"
         previews << history_details(run)
       end
-      picker = Picker.new(@window, "Runs — #{position.name}", labels, previews: previews) do |i|
+      initial = values.index { |run| run.id == @store.run_id }
+      picker = Picker.new(@window, "Runs — #{position.name}", labels, initial ? initial + 1 : 0, previews: previews) do |i|
         next unless position == @store.position
         if i == 0
           @store.follow_current_run
@@ -1232,7 +1250,7 @@ module MinknowTui
         elsif quick?
           show_browser(@browser.view, @browser_filter)
         elsif @browser.view.runs?
-          show_browser(RunBrowser::View::Experiments)
+          @browser.back_to_experiments
         end
         refresh
       else
@@ -1333,11 +1351,10 @@ module MinknowTui
     end
 
     private def show_page(page : QuickPage)
-      @page_heading.focus
       @page = page
       @panels.current_index = page.panel
       @store.tab = page.panel
-      focus_page
+      focus_page unless @dialog
     end
 
     private def show_browser(view, filter = "")
@@ -1349,12 +1366,12 @@ module MinknowTui
 
     private def filter_dialog
       dialog = CW::InputDialog.new(parent: @window, width: "90%", height: 8, parse_tags: false)
+      previous_focus = @window.focused
+      previous_page = @page
       @dialog = dialog
       dialog.open("Filter list:", @store.filter) do |value|
         @store.filter = value if value
-        @dialog = nil
-        dialog.destroy
-        refresh
+        finish_dialog(dialog, previous_focus, previous_page)
       end
     end
   end

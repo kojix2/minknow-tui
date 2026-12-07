@@ -12,8 +12,9 @@ module MinknowTui
 
     getter view = View::Positions
     @experiment = ""
+    @experiment_filter = ""
     @row_keys = [] of Tuple(String, String)
-    @saved_rows = {} of View => Tuple(String, String)
+    @saved_rows = {} of Tuple(View, String?) => Tuple(String, String)
 
     def initialize(@store : Store, &@open_run : String, String? ->)
       super(width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false, align: :left, cell_borders: false)
@@ -40,6 +41,11 @@ module MinknowTui
       focus
     end
 
+    def back_to_experiments
+      @store.filter = @experiment_filter
+      navigate(View::Experiments)
+    end
+
     def refresh_rows
       remember_cursor
       keys = [] of Tuple(String, String)
@@ -48,7 +54,7 @@ module MinknowTui
       self.rows = rows unless self.rows == rows
       @row_keys = keys
       unless keys.empty?
-        index = keys.index(@saved_rows[@view]?) || 0
+        index = keys.index(@saved_rows[cursor_context]?) || 0
         self.current_index = index + 1 unless current_index == index + 1
       end
     end
@@ -97,9 +103,13 @@ module MinknowTui
     end
 
     private def remember_cursor
-      if current_index > 0 && (key = @row_keys[current_index - 1]?)
-        @saved_rows[@view] = key
+      if key = selected_key
+        @saved_rows[cursor_context] = key
       end
+    end
+
+    private def cursor_context : Tuple(View, String?)
+      {@view, @view.runs? ? @experiment : nil}
     end
 
     private def open_row(index)
@@ -107,6 +117,7 @@ module MinknowTui
       position, run_id = key
       if @view.experiments?
         @experiment = position
+        @experiment_filter = @store.filter
         @store.filter = ""
         navigate(View::Runs)
       elsif p = @store.positions[position]?

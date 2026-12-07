@@ -25,6 +25,66 @@ private def with_ui(width, height, iterm2 = false, open_run = true, &)
 end
 
 describe "minknow-tui headless UI" do
+  it "keeps the selected position and run when opening the page chooser from either sidebar" do
+    with_ui(120, 36) do |store, _, interface, window|
+      old = store.positions["X1"].history[1]
+      store.select_run(old.id)
+      interface.refresh
+      [interface.positions_view, interface.runs_view].each do |sidebar|
+        sidebar.focus
+        window.press('g')
+        interface.dialog.should be_a(MinknowTui::Picker)
+        store.position_id.should eq("X1")
+        store.run_id.should eq(old.id)
+        window.press(Tput::Key::Escape)
+        window.focused.should be(sidebar)
+      end
+      window.press(Tput::Key::Escape)
+      window.focused.should be(interface.browser)
+    end
+  end
+
+  it "restores the experiment filter and each experiment's own run cursor" do
+    with_ui(80, 24, open_run: false) do |store, _, interface, window|
+      store.positions["X1"].history.last.experiment = "second"
+      window.press('e')
+      window.press('/')
+      window.type("experiment-01")
+      window.press(Tput::Key::Enter)
+      window.press(Tput::Key::Enter)
+      window.press(Tput::Key::Down)
+      selected = interface.browser.selected_key
+      window.press(Tput::Key::Escape)
+      store.filter.should eq("experiment-01")
+      window.press(Tput::Key::Escape)
+      window.press(Tput::Key::End)
+      window.press(Tput::Key::Enter)
+      interface.browser.selected_key.should_not eq(selected)
+      window.press(Tput::Key::Escape)
+      window.press(Tput::Key::Home)
+      window.press(Tput::Key::Enter)
+      interface.browser.selected_key.should eq(selected)
+    end
+  end
+
+  it "keeps a picker focused when its underlying graph becomes unavailable" do
+    with_ui(80, 24) do |store, _, interface, window|
+      window.press('2')
+      window.press('r')
+      picker = interface.dialog.as(MinknowTui::Picker)
+      position = store.positions["X1"]
+      position.current_acquisition = nil
+      store.sync_selection
+      interface.refresh
+      interface.page.run_stats?.should be_true
+      window.focused.should be(picker.list)
+      window.press(Tput::Key::Down)
+      window.press(Tput::Key::Enter)
+      store.run_id.should eq(position.history[1].id)
+      interface.dialog.should be_nil
+    end
+  end
+
   it "applies a run filter to the list, then opens and returns to the chosen result" do
     with_ui(80, 24, open_run: false) do |store, _, interface, window|
       window.press('e')
@@ -657,6 +717,17 @@ describe "minknow-tui headless UI" do
     end
   end
 
+  it "keeps keyboard focus on the event log when a resize hides the sidebar" do
+    with_ui(120, 36) do |_, _, interface, window|
+      interface.events_view.focus
+      window.unpin_width
+      window.unpin_height
+      window.emit(Crysterm::Event::DeviceResize, Crysterm::Size.new(80, 24))
+      interface.compact?.should be_true
+      window.focused.should be(interface.events_view)
+    end
+  end
+
   it "reserves pore legend entries in the acquisition's global order" do
     with_ui(80, 24) do |store, _, interface, window|
       position = store.positions["X1"]
@@ -725,6 +796,8 @@ describe "minknow-tui headless UI" do
         store.run_id.should eq(old.id)
         window.press('1')
         window.press('r')
+        interface.dialog.as(MinknowTui::Picker).list.current_index.should eq(1)
+        window.press(Tput::Key::Home)
         window.press(Tput::Key::Enter)
         interface.panels.current_index.should eq(0)
         store.run_id.should eq(live.id)
