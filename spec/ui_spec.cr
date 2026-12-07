@@ -89,6 +89,30 @@ describe "minknow-tui headless UI" do
     end
   end
 
+  it "preserves a long output path when the open Details dialog is resized" do
+    with_ui(120, 36) do |store, _, interface, window|
+      run = store.run.not_nil!
+      run.sample = "{bold}sample{/bold}"
+      run.output = "/data/" + "測定-output/" * 20
+      window.press('i')
+      window.repaint
+      body = interface.dialog.as(MinknowTui::TextDialog).body
+      window.dump.to_s.should contain(run.sample)
+      wide = body.strip_tags(body.content)
+      window.unpin_width
+      window.unpin_height
+      window.emit(Crysterm::Event::DeviceResize, Crysterm::Size.new(80, 24))
+      interface.refresh
+      window.repaint
+      narrow = body.strip_tags(body.content)
+      [wide, narrow].each do |report|
+        path = report.split("Output:", 2).last.split("Acquisition", 2).first
+        path.gsub(/\s+/, "").should eq(run.output)
+      end
+      narrow.lines.size.should be > wide.lines.size
+    end
+  end
+
   it "renders literal markup in overview values and indents wrapped sample names" do
     with_ui(120, 36) do |store, _, interface, window|
       run = store.run.not_nil!
@@ -308,9 +332,10 @@ describe "minknow-tui headless UI" do
       position.connected = true
       interface.refresh
       window.press('i')
-      details = interface.dialog.as(MinknowTui::TextDialog).body.content
-      details.should contain("Position API: Available")
-      details.should contain("flow_cell: Unsupported")
+      body = interface.dialog.as(MinknowTui::TextDialog).body
+      details = body.strip_tags(body.content)
+      details.should match(/Position API:\s+Available/)
+      details.should match(/flow_cell:\s+Unsupported/)
       window.press(Tput::Key::Escape)
 
       position.connected = false
@@ -578,7 +603,8 @@ describe "minknow-tui headless UI" do
         window.dump.to_s.should_not contain("LIVE X2")
         window.dump.to_s.should contain("Read length")
         window.press('i')
-        interface.dialog.as(MinknowTui::TextDialog).body.content.should contain("Kit: SQK-LSK114")
+        body = interface.dialog.as(MinknowTui::TextDialog).body
+        body.strip_tags(body.content).should match(/Kit:\s+SQK-LSK114/)
         window.press(Tput::Key::Escape)
       end
     end

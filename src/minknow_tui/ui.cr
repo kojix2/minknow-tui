@@ -62,16 +62,77 @@ module MinknowTui
   class TextDialog < CT::Widget::Dialog
     getter! body : CW::ScrollableText
 
-    def initialize(window : CT::Window, title : String, text : String)
+    def initialize(window : CT::Window, title : String, text : String, *, parse_tags = false)
       super(parent: window, width: "90%", height: "85%", parse_tags: false)
       self.label = "#{title} — Esc to close"
-      @body = CW::ScrollableText.new(parent: self, width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: false,
+      @body = CW::ScrollableText.new(parent: self, width: "100%", height: "100%", keys: true, vi_keys: true, parse_tags: parse_tags,
         content: text)
     end
 
     def open : Nil
       super
       body.focus
+    end
+  end
+
+  module FieldLayout
+    # Escape values before enabling markup, including sample names and API errors.
+    # Keep wrapped values aligned with their first line.
+    def self.write(io : IO, label : String, value : String, color : String, width : Int32, full_unicode : Bool, label_width = 19)
+      value_width = Math.max(1, width - label_width - 3)
+      prefix = "  {#{Theme::MUTED}-fg}#{CT::Widget.escape_tags((label + ":").ljust(label_width))}{/#{Theme::MUTED}-fg}"
+      if Tput::Unicode.str_width(label, full_unicode) + 2 > label_width
+        io << prefix << '\n'
+        prefix = " " * (label_width + 2)
+      end
+      value.split('\n').each do |line|
+        loop do
+          bytes = Tput::Unicode.leading_byte_len(line, value_width, full_unicode)
+          part = line.byte_slice(0, bytes)
+          io << prefix << "{#{color}-fg}" << CT::Widget.escape_tags(part) << "{/#{color}-fg}\n"
+          prefix = " " * (label_width + 2)
+          break if bytes >= line.bytesize || bytes == 0
+          line = line.byte_slice(bytes)
+        end
+      end
+    end
+  end
+
+  class DetailsDialog < TextDialog
+    @rows = [] of Tuple(String, String?, String)
+    @rendered_width : Int32?
+
+    def initialize(window : CT::Window, title : String)
+      super(window, title, "", parse_tags: true)
+    end
+
+    def section(title : String)
+      @rows << {title, nil, Theme::TEXT}
+    end
+
+    def field(label : String, value : String, color = Theme::TEXT)
+      @rows << {label, value, color}
+    end
+
+    def refresh
+      width = body.content_width
+      return if width == @rendered_width
+      body.content = String.build do |io|
+        @rows.each_with_index do |(label, value, color), index|
+          if value
+            FieldLayout.write(io, label, value, color, width, body.full_unicode?, label_width: 22)
+          else
+            io << '\n' unless index.zero?
+            io << "  {bold}" << CT::Widget.escape_tags(label) << "{/bold}\n"
+          end
+        end
+      end.rstrip
+      @rendered_width = width
+    end
+
+    def open : Nil
+      super
+      refresh
     end
   end
 
@@ -267,6 +328,7 @@ module MinknowTui
         @store.reconcile_trace
         dialog.refresh
       end
+      @dialog.as?(DetailsDialog).try(&.refresh)
       update_events
       view = {@store.generation, @store.tab}
       if @last_view && @last_view != view
@@ -499,22 +561,8 @@ module MinknowTui
       "#{timing}    Remaining: #{value}#{metrics.remaining_estimated? ? " (estimate)" : ""}"
     end
 
-    # Escape values before enabling markup, including sample names and API errors.
-    # Keep wrapped values aligned with their first line.
     private def overview_field(io : IO, label : String, value : String, color = Theme::TEXT)
-      label_width = 19
-      value_width = Math.max(1, @overview.content_width - label_width - 3)
-      prefix = "  {#{Theme::MUTED}-fg}#{CT::Widget.escape_tags((label + ":").ljust(label_width))}{/#{Theme::MUTED}-fg}"
-      value.split('\n').each do |line|
-        loop do
-          bytes = Tput::Unicode.leading_byte_len(line, value_width, @window.full_unicode?)
-          part = line.byte_slice(0, bytes)
-          io << prefix << "{#{color}-fg}" << CT::Widget.escape_tags(part) << "{/#{color}-fg}\n"
-          prefix = " " * (label_width + 2)
-          break if bytes >= line.bytesize || bytes == 0
-          line = line.byte_slice(bytes)
-        end
-      end
+      FieldLayout.write(io, label, value, color, @overview.content_width, @window.full_unicode?)
     end
 
     private def update_overview(position : Position, metrics : Metrics)
@@ -576,45 +624,76 @@ module MinknowTui
     private def inspect_details
       p = @store.position
       pores = @store.tab == 4
-      text = String.build do |io|
-        if p
-          io << "Position: " << p.name << "  " << p.device_type
-          io << " [SIMULATED]" if p.simulated?
-          io << "\nDevice: " << p.device << "  " << p.status
-          io << "\nCurrent flow cell: " << present(p.flow_cell) << "  " << p.product << " (" << p.channels << " channels)"
-          io << "\nSoftware: " << p.software << "  " << p.error
-          io << "\nPosition API: " << position_api(p) << "\n"
-          run = pores ? p.runs[p.current_run]? : @store.run
-          run_details(io, run) if run
-          io << "\nAcquisition: " << ((pores ? p.current_acquisition : @store.acquisition_id) || "none") << "\n"
-          acquisition_details(io, @store.detail) if !pores && @store.acquisition_id
+      dialog = DetailsDialog.new(@window, pores ? "Current device details" : "Details")
+      if p
+        device_details(dialog, p) if pores
+        if run = pores ? p.runs[p.current_run]? : @store.run
+          dialog.section("Protocol run")
+          run_fields(run) { |label, value| dialog.field(label, value) }
         end
-        io << "\nManager: " << @store.endpoint << "  " << @store.connection << "\nCore: " << @store.version
-        io << "\nDistribution: " << @store.distribution << "\n"
-        if p
-          io << "Position endpoint: " << @store.endpoint.sub(/:\d+$/, "") << ":" << (p.port || "unavailable") << "\n"
-          p.capabilities.each { |key, value| io << key << ": " << value << "\n" }
-        end
-        @store.capabilities.each { |key, value| io << key << ": " << value << "\n" }
+        dialog.section("Acquisition")
+        dialog.field("Acquisition ID", (pores ? p.current_acquisition : @store.acquisition_id) || "none")
+        acquisition_details(dialog, @store.detail) if !pores && @store.acquisition_id
+        device_details(dialog, p) unless pores
       end
-      track TextDialog.new(@window, pores ? "Current device details" : "Details", text.strip)
+      dialog.section("Connection")
+      dialog.field("Manager", @store.endpoint)
+      dialog.field("Connection", @store.connection)
+      dialog.field("Core", @store.version)
+      dialog.field("Distribution", @store.distribution)
+      if p
+        dialog.field("Position endpoint", @store.endpoint.sub(/:\d+$/, "") + ":" + (p.port.try(&.to_s) || "unavailable"))
+        api_details(dialog, "Position APIs", p.capabilities)
+      end
+      api_details(dialog, "Host APIs", @store.capabilities)
+      track dialog
     end
 
-    private def run_details(io : IO, run : Run)
-      io << "\nSample: " << present(run.sample) << "\nExperiment: " << present(run.experiment)
-      io << "\nStarted: " << (run.started_at.try(&.to_local.to_s) || "—")
-      io << "\nRun: " << run.id << "\nProtocol: " << present(run.protocol)
-      io << "\nKit: " << present(run.kit) << "\nOutput: " << present(run.output) << "\n"
+    private def device_details(dialog : DetailsDialog, p : Position)
+      dialog.section("Device")
+      dialog.field("Position", p.name + (p.simulated? ? " [SIMULATED]" : ""))
+      dialog.field("Device", "#{p.device}  #{p.device_type}".strip)
+      dialog.field("State", p.status)
+      dialog.field("Error", p.error, Theme::ERROR) unless p.error.empty?
+      dialog.field("Current flow cell", "#{present(p.flow_cell)}  #{p.product} (#{p.channels} channels)")
+      dialog.field("Software", p.software)
+      dialog.field("Position API", position_api(p), p.connected? ? Theme::TEXT : Theme::WARNING)
     end
 
-    private def acquisition_details(io : IO, m : Metrics)
-      io << "Basecall model: " << present(m.basecall_model) << "\nBarcoding kits: " << present(m.barcoding_kits)
-      io << "\nAlignment reference: " << present(m.alignment_reference) << "\nAlignment BED: " << present(m.alignment_bed)
-      io << "\nPore occupancy: " << percentage(m.occupancy)
-      io << "\nSummary received: " << (m.updated_at.try(&.to_local.to_s("%H:%M:%S %Z")) || "not received") << "\n"
+    private def api_details(dialog : DetailsDialog, title : String, capabilities : Hash(String, String))
+      return if capabilities.empty?
+      dialog.section(title)
+      capabilities.keys.sort.each do |key|
+        status = capabilities[key]
+        color = case status
+                when "Authentication required", .starts_with?("TLS error"), .starts_with?("Invalid MINKNOW_TRUSTED_CA") then Theme::ERROR
+                when .starts_with?("Reconnecting")                                                                      then Theme::WARNING
+                else                                                                                                         Theme::TEXT
+                end
+        dialog.field(key, status, color)
+      end
+    end
+
+    private def run_fields(run : Run, &)
+      yield "Sample", present(run.sample)
+      yield "Experiment", present(run.experiment)
+      yield "Started", run.started_at.try(&.to_local.to_s) || "—"
+      yield "Run", run.id
+      yield "Protocol", present(run.protocol)
+      yield "Kit", present(run.kit)
+      yield "Output", present(run.output)
+    end
+
+    private def acquisition_details(dialog : DetailsDialog, m : Metrics)
+      dialog.field("Basecall model", present(m.basecall_model))
+      dialog.field("Barcoding kits", present(m.barcoding_kits))
+      dialog.field("Alignment reference", present(m.alignment_reference))
+      dialog.field("Alignment BED", present(m.alignment_bed))
+      dialog.field("Pore occupancy", percentage(m.occupancy))
+      dialog.field("Summary received", m.updated_at.try(&.to_local.to_s("%H:%M:%S %Z")) || "not received")
       unless m.channel_states.empty?
-        io << "\nChannel time fractions\n"
-        m.channel_states.each { |name, value| io << name << ": " << ("%.1f%%" % value) << "\n" }
+        dialog.section("Channel time fractions")
+        m.channel_states.each { |name, value| dialog.field(name, "%.1f%%" % value) }
       end
     end
 
@@ -829,7 +908,8 @@ module MinknowTui
     private def history_details(run : Run) : String
       String.build do |io|
         io << "State: " << run.state << " / " << run.phase << "    Duration: " << history_elapsed(run)
-        run_details(io, run)
+        io << '\n'
+        run_fields(run) { |label, value| io << label << ": " << value << '\n' }
         io << "Ended: " << (run.ended_at.try(&.to_local.to_s) || "—")
         io << "\nAcquisitions: " << run.acquisitions.size
       end
