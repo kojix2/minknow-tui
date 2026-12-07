@@ -9,23 +9,23 @@ verified.
 
 ## Screenshots
 
-Demo mode at 80×24. [See all views and larger layouts in the screenshot gallery.](https://github.com/kojix2/minknow-tui/blob/screenshots/README.md)
+Demo mode at 100×30, with the Positions and Runs panels visible. [See all views and terminal sizes in the screenshot gallery.](https://github.com/kojix2/minknow-tui/blob/screenshots/README.md)
 
 | Cumulative output | Read length histogram |
 | :---: | :---: |
-| ![Estimated, passed, and failed yield over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-yield.png) | ![Distribution of read lengths](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-quality.png) |
+| ![Estimated, passed, and failed yield over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-yield.png) | ![Distribution of read lengths](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-quality.png) |
 
 | Q score histogram | Q score over time |
 | :---: | :---: |
-| ![Distribution of read Q scores](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-qscore-histogram.png) | ![Median Q score by acquisition time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-qscore-time.png) |
+| ![Distribution of read Q scores](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-qscore-histogram.png) | ![Median Q score by acquisition time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-qscore-time.png) |
 
-| Channel states | Channel current trace |
+| Channel states | Pore activity |
 | :---: | :---: |
-| ![Physical channel map with states and channel counts](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-pores.png) | ![Current waveform for a selected channel](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-current-trace.png) |
+| ![Physical channel map with states and channel counts](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-pores.png) | ![Channel time by pore state](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-activity.png) |
 
 | Temperature history | Bias voltage history |
 | :---: | :---: |
-| ![Heatsink temperature over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-device.png) | ![Bias voltage over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/80x24-bias.png) |
+| ![Heatsink temperature over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-device.png) | ![Bias voltage over time](https://raw.githubusercontent.com/kojix2/minknow-tui/screenshots/100x30-bias.png) |
 
 ## Install and run
 

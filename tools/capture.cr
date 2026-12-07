@@ -15,7 +15,7 @@ end
 
 destination = ARGV.first? || "/tmp/minknow-tui-captures"
 # Extra arguments select the terminal geometries to review, e.g. 100x30 160x48.
-geometries = ARGV.size > 1 ? ARGV.skip(1) : %w[120x36 80x24]
+geometries = ARGV.size > 1 ? ARGV.skip(1) : %w[120x36 100x30 80x24]
 sizes = geometries.map do |geometry|
   match = /\A([1-9]\d*)x([1-9]\d*)\z/.match(geometry) || abort "Invalid terminal size: #{geometry} (expected COLSxROWS)"
   {match[1].to_i, match[2].to_i}
